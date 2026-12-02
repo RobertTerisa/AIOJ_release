@@ -20,6 +20,7 @@ GENERATORS: tuple[Gen, ...] = (
      Gen("seq_increasing",   "sequence", "seq_increasing.exe"),
      Gen("seq_decreasing",   "sequence", "seq_decreasing.exe"),
      Gen("seq_all_equal",    "sequence", "seq_all_equal.exe"),
+     Gen("seq_bimodal" , "sequence" , "seq_bimodal.exe")
     # Gen("graph_chain",      "graph",    "graph_chain.exe"),
     # Gen("graph_star",       "graph",    "graph_star.exe"),
     # Gen("str_random",       "string",   "str_random.exe"),

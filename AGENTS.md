@@ -60,6 +60,7 @@
       - 使用 --generator-exe <工具目录>\generator\router.py --generator-params <题目目录>\<题号>.generator.json
       - 对拍器自动生成 test_data\<题号>\*.in，且不写 cases.json
       - 生成器未注册或未编译时，按 CLI 输出的 [router error] 处理，不自己实现 C++ 生成器
+      - 如果确定使用router请在构造好<题号>.generator.json和cutter以后直接使用diff_runner对拍，**不要试图绕过diff_runner进行验证**。
 
    D. 有 <题目目录>\<题号>_generator.exe：
       - 使用 --generator-exe <该 exe>
