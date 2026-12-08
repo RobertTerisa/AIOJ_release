@@ -3,9 +3,9 @@
   "problem_md": "../UVA10364/UVA10364.md",
   "user": "../UVA10364/UVA10364.cpp",
   "correct": "../UVA10364/UVA10364_correct.cpp",
-  "generator": "generators/UVA10364_generator.py",
+  "generator": "sample_generator.py",
   "out_dir": "../evaluation_records/UVA10364",
-  "timeout": 10,
+  "timeout": 1,
   "compiler": "g++",
   "std": "c++17"
 }

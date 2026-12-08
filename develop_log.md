@@ -1,9 +1,9 @@
 # Diff Runner 开发日志（整理稿）
 
-> 整理日期：2026-10-11（最近维护：2026-11-16）  
+> 整理日期：2026-10-11（最近维护：2026-12-06）
 > 整理来源：`develop_log.md`（原文见文末「历史归档」）  
-> 当前版本：v0.2（commit `81de335`）  
-> 当前分支状态：`dev/owner`（截至 `2830e8a`，与 `origin/dev/owner` 同步）  
+> 当前版本：v0.6（本地最新 commit `0a45c48`；v0.6 发布提交见 `ec34db2`）
+> 当前分支状态：`dev/owner`（本地截至 `0a45c48`，领先 `origin/dev/owner` 1 个提交）；`main` 为 `057f81c`，落后 `origin/main` 51 个提交
 > 排序规则：现行规格与当前待办不按日期排序；关键决策、部署记录、历史归档索引按新→旧排列。  
 > 待办顺延规则：未明确完成、取消或被取代的待办不删除，只更新「最近复核」日期。  
 > 本整理稿只做归纳、分类和状态标注，不新增需求；无法判断的内容标注为「待确认」。  
@@ -21,7 +21,8 @@
 | 题目路径 | 优先 `problems_dirs` 数组；兼容旧的单字符串 `problems_dir` | 已实施 |
 | 多题目路径 | 按 `problems_dirs` 顺序查找首个存在的 `<题号>/` | 已实施 |
 | 题目文件 | `<题号>.md`、`<题号>.cpp`、`<题号>_correct.cpp`，找不到回退 `<题号>_solution.cpp` | 已实施 |
-| 数据来源 | 显式 CLI > `<题号>/IN/*.in` > router（`generator/router.py` + `<题号>.generator.json`）> `<题号>_generator.exe` > `<generators_dir>/<题号>_generator.py`；都没有则报错并说明缺什么 | 已实施（T-042 更新） |
+| 序列生成器 | 已注册并可用：`seq_random_small` / `seq_random_large` / `seq_increasing` / `seq_decreasing` / `seq_all_equal` / `seq_bimodal` | 已实施（2026-12-06 核对） |
+| 数据来源 | 显式 CLI > `<题号>/IN/*.in` > router（`generator/router.py` + `<题号>.generator.json`）> `<题号>_generator.exe` > `<generators_dir>/<题号>_generator.py` > `<题目目录>/<题号>_generator.py`；都没有则报错并说明缺什么 | 已实施（2026-12-06 核对） |
 | 测试数据落点 | 旧流程写 `<data_dir>/<题号>/cases.json`；router 模式只写 `<data_dir>/<题号>/*.in`（不写 `cases.json`） | 已实施（T-042 更新） |
 | 对拍器退出码 | `0` 全部 AC；`1` 一般错误（含 CLI 参数错误、编译/数据生成失败）；`2` 对拍完成但存在非 AC；`3` 对拍所需题目文件缺失 | 已实施（T-039） |
 | 缺文件提示 | `[input-missing]` 文本同时写 stdout 与 stderr，列出缺失 role / 路径 / 搜索路径 / hint；题面 `<题号>.md` 按必填处理 | 已实施（T-039） |
@@ -31,14 +32,14 @@
 | router 临时目录 | `<data_dir>/<题号>/.tmp_<run_seed>/` 带 `.router_tmp` 标记；只清理带标记且非当前 seed 的历史目录；失败保留并打印路径；同 seed 无标记则拒绝删除并退 `2` | 已实施（T-046） |
 | 评测记录落点 | `<records_dir>/<题号>/<题号>_diff_<时间戳>_submission_<次数>.md` | 已实施 |
 | 配置缺省行为 | 只给 `--name` 时提示复制模板；显式给出全部路径时仍可运行 | 已实施 |
-| 仓库卫生 | `.gitignore` 截留私有配置、测试数据、评测记录、讨论记录、`__pycache__`、`*.pyc`、`develop_log.md` | 已实施 |
+| 仓库卫生 | `.gitignore` 截留私有配置、测试数据、评测记录、讨论记录、`__pycache__`、`*.pyc`、`*.exe`、`generator_operation.md`、`agent_development.md` | 已实施（2026-12-06 核对） |
 | 仓库题目文件 | 仓库内除 `week_log/` 外，不得出现以题号命名的文件；`diff_runner/` 内不得出现以题号命名的生成器或产物 | 现行（2026-10-16 修订） |
 | 联网与密钥 | 不联网、不调用 API、不写入密钥 | 现行红线 |
-| Time Limit | 题面 `AIOJ-META` 的 `TL` 优先；否则用 workspace 默认值；不做动态测定 | 现行 / 待实施 |
+| Time Limit | 题面 `AIOJ-META` 的 `TL` 优先；否则用 workspace 默认值（模板/当前配置为 1s）；不做动态测定 | 已实施（TL，2026-12-06 核对） |
 | 默认 Time Limit | workspace 默认 `timeout` 已改为 `1s` | 已完成（T-002） |
 | Memory Limit | 当前不支持主动 MLE 检测；后续复用 `AIOJ-META` 的 `ML` 字段 | 待实施 |
 | `<题号>.meta.json` | 不作为面向用户的常规配置入口 | 现行 |
-| 免责声明 | 本地测评结果不代表 OJ 官方结果，最终以实际平台提交为准 | 现行 / 部分待实施 |
+| 免责声明 | 本地测评结果不代表 OJ 官方结果，最终以实际平台提交为准 | 现行 / 已实施（T-005，2026-12-06 代码核对） |
 | 不支持范围 | 多解、Special Judge、交互题、主动 MLE 检测 | 现行限制 |
 
 ---
@@ -103,7 +104,7 @@
 
 ### 1.5 数据来源
 
-- 优先级（仅在未显式指定数据来源时生效）：显式 CLI > `<题目目录>/IN/*.in` > 默认 router（`generator/router.py` + `<题目目录>/<题号>.generator.json`）> `<题目目录>/<题号>_generator.exe` > `<generators_dir>/<题号>_generator.py`；
+- 优先级（仅在未显式指定数据来源时生效）：显式 CLI > `<题目目录>/IN/*.in` > 默认 router（`generator/router.py` + `<题目目录>/<题号>.generator.json`）> `<题目目录>/<题号>_generator.exe` > `<generators_dir>/<题号>_generator.py` > `<题目目录>/<题号>_generator.py`；
 - 都没有则清晰报错，说明缺什么，不得编造数据；
 - 入口为 `router.py` 时**只消费 manifest**：`status` 必须为 `ok`、`run_seed` 必须与本次一致、只加载 `files[].in`（必须是 `.in`、不得越出输出目录），manifest 缺失/非法/文件缺失/`sha256` 不符一律按 `[数据生成失败]` 终止，不静默回退目录扫描；
 - 非 `router.py` 的外部入口不写 manifest，仍按目录扫描并打印 `[警告]`。
@@ -125,8 +126,8 @@
 - 不修改题目源码 `<题号>.cpp`、`<题号>_solution.cpp`。
 - 未经批准不新增功能：Special Judge、MLE、交互题、多解均不在既有范围内。
 - 不把 `aioj.workspace.json` 或任何含绝对路径的文件提交到公开仓库。
-- `.gitignore` 截留：`aioj.workspace.json`、`test_data/`、`discussion_records/`、`evaluation_records/`、`__pycache__/`、`*.pyc`、`develop_log.md`。
-- `develop_log.md` 为本地开发日志，已不再提交。
+- `.gitignore` 截留：`aioj.workspace.json`、`test_data/`、`discussion_records/`、`evaluation_records/`、`__pycache__/`、`*.pyc`、`*.exe`、`generator_operation.md`、`agent_development.md`。
+- `develop_log.md` 当前仍被 git 跟踪（2026-12-06 核对）；是否继续提交由负责人决定。
 
 ### 1.8 Time Limit / Memory Limit 规则
 
@@ -136,16 +137,13 @@
 ```markdown
 <!-- AIOJ-META
 TL: 1.00s
-ML: 256MB
 -->
 ```
 
 - 评测机读到题面 `TL` 标签后，优先使用该 Time Limit；其优先级高于 CLI `--timeout` 和 workspace 默认值。
-- 如果题面没有 `TL` 标签，则使用 workspace 配置中的 `timeout`。
-- workspace 默认 `timeout` 从 `10s` 改为 `1s`。
+- 如果题面没有 `TL` 标签，则使用 workspace 配置中的 `timeout`（模板/当前配置为 1s）。
 - 不联网获取洛谷等平台的 Time Limit。
-- 只解析 `AIOJ-META` 注释块内部的 `TL:` / `Time Limit:` / `时间限制:` 行。
-- 支持单位 `s`、`ms`、`秒`、`毫秒`，统一换算为秒。
+- 当前解析器只识别 `AIOJ-META` 注释块内部的 `TL:` 数值（可带 `s`）；`Time Limit:` / `时间限制:` 以及 `ms` / `秒` / `毫秒` 尚未实现，`ms` 不会自动换算成秒。
 - 不在题面正文中全文裸匹配 `TL:`。
 - 找不到 `TL` 标签时，不得编造 Time Limit。
 - 不把 `<题号>.meta.json` 作为面向用户的常规配置入口；工具不自动生成、不自动修改该文件。
@@ -169,28 +167,26 @@ Agent 在输出任何对拍/测评结果时，必须明确声明：
 
 ## 2. 当前待办
 
-> 最后复核日期：2026-11-17  
+> 最后复核日期：2026-12-06
 > 排序规则：先按状态（待确认 → 待实施），再按优先级（高 → 中 → 低）。  
 > 未明确完成、取消或被取代的待办不删除，只更新「最近复核」日期。
 
 | ID | 事项 | 状态 | 优先级 | 执行人 | 发起者 | 创建日期 | 最近复核 | 来源 | 备注 |
 |---|---|---|---|---|---|---|---|---|---|
-| T-001 | 实现题面 `AIOJ-META` 中 `TL` 的解析 | 待实施 | 高 | RobertTerisa | RobertTerisa | 2026-10-11 | 2026-10-12 | 21.3 / 21.4 | 后续复用同一注释块解析 `ML` |
-| T-033 | 把检查文件缺漏的功能从 AGENTS.md 转移到对拍器 | 待实施 | 高 | RobertTerisa | RobertTerisa | 2026-10-17 | 2026-10-17 | 本次新增 | 负责人 2026-10-17 提出 |
 | T-014 | 编写自己的通用数据生成器、极端数据生成器。确定 LLM 自行编写数据生成器的边界 | 待实施 | 中 | RobertTerisa | RobertTerisa | 2026-10-11 | 2026-10-12 | 本次新增 | 按负责人要求调整内容 |
 | T-030 | 理清对拍器代码，运行逻辑 | 待实施 | 中 | RobertTerisa | RobertTerisa | 2026-10-13 | 2026-10-13 | 本次新增 | 负责人 2026-10-13 提出 |
 | T-034 | 增加链表（邻接表，有边权，无边权）数据生成器 | 待实施 | 中 | RobertTerisa | RobertTerisa | 2026-10-19 | 2026-10-19 | 本次新增 | 负责人 2026-10-19 提出 |
 | T-035 | 增加哈希冲突的序列数据生成器 | 待实施 | 中 | RobertTerisa | RobertTerisa | 2026-10-19 | 2026-10-19 | 本次新增 | 负责人 2026-10-19 提出 |
 | T-037 | 增加迁移流程 | 待实施 | 中 | RobertTerisa | RobertTerisa | 2026-10-26 | 2026-10-26 | 本次新增 | 负责人 2026-10-26 提出 |
-| T-038 | 编写数据校验器 | 待实施 | 中 | RobertTerisa | RobertTerisa | 2026-10-26 | 2026-10-26 | 本次新增 | 负责人 2026-10-26 提出。校验生成器产出的 `.in` 是否符合 `<题号>.generator.json` 的规格（行数/长度/取值范围/T 组数），不符则判失败并终止评测，防止「生成器不照规格写、路由器无从发现」。与 T-014 相关：数据生成器后续由负责人手写补充，LLM 现写仅为过渡方案 |
+| T-038 | 编写数据校验器 | 部分实施 | 中 | RobertTerisa | RobertTerisa | 2026-10-26 | 2026-12-06 | 本次新增 | 负责人 2026-10-26 提出。校验生成器产出的 `.in` 是否符合 `<题号>.generator.json` 的规格（行数/长度/取值范围/T 组数），不符则判失败并终止评测，防止「生成器不照规格写、路由器无从发现」。与 T-014 相关：数据生成器后续由负责人手写补充，LLM 现写仅为过渡方案。2026-12-06 代码核对：已有 generator/validate.py 且被 router 调用，完整规格校验仍待补 |
 | T-044 | 补全图论校验语义 | 待实施 | 中 | RobertTerisa | RobertTerisa | 2026-10-30 | 2026-10-30 | 本次新增 | 负责人 2026-10-30 提出。包括：有向简单图重边判定改为 `(u, v)`；明确并实现 `sum(deg)` / 邻接表 `k` 校验；覆盖 `vertex_base = 0` 的邻接表解析；`validate_lines()` 检查多余行。与 T-043 的度数校验项相关，实施时合并 |
 | T-045 | 修正 line_sensitive=true 的字符串校验 | 待实施 | 中 | RobertTerisa | RobertTerisa | 2026-10-30 | 2026-10-30 | 本次新增 | 负责人 2026-10-30 提出。包括：`emit="string"` 不按 token 数校验，按整行内容校验；保留空行，不过滤；检查字符串实际长度；循环结束后检查多余行；`verify_content()` 的 lines 分支同步 |
 | T-006 | 实现 MLE / 参考 MLE 检测（使用WSL沙箱实现） | 待实施 | 低 | RobertTerisa | RobertTerisa | 2026-10-11 | 2026-10-12 | 20.6 / 21.4 | 后续复用 `AIOJ-META` 的 `ML` 字段 |
 | T-047 | 根据 yunhuier 的 week1 日志优化提示词 | 待实施 | 低 | RobertTerisa | RobertTerisa | 2026-10-31 | 2026-10-31 | 本次新增 | 负责人 2026-10-31 提出。参考材料位于 `week_log/yunhuier/week1/`（实际文件为 `week1_task.md`，无 week1 日志文件） |
-| T-048 | 统一 simple 图容量语义：`bind_graph` 的 `base_m` 分支补容量校验，或改写对应验收表述 | 待实施 | 低 | RobertTerisa | RobertTerisa | 2026-11-02 | 2026-11-02 | 本次新增 | 负责人 2026-11-02 提出。来源：阶段 1 落地 `generator/bind.py`。冲突点：19.18 要求「`bind_graph` 在 `simple` 且 `m > n(n-1)/2` 时报 `BindError`」，但 19.3 参考实现只在 `m` 的**下界**超容量时报错，`m` 上界超容量被静默裁剪到容量；且 `bind` 内写 `base_m` 时完全不校验容量。经代码核对：`n=5`、`simple=true`、`base_m="n*(n-1)"` 会不报错地产出 `m=20`（无向简单图容量为 10）。阶段 1 按参考实现原样落地，未擅自改行为。**2026-11-02 更新**：原 `generator_operation.md` 19.18 / 19.3 已随文档改写为 `generator/Readme.md` 而不再存在，本条锚点改为代码与测试（`generator/bind.py` 的 `bind_graph`、`generator/tests/test_bind.py`）。待定：在 `base_m` 分支补容量校验，或明确「超上界裁剪、下界不可行才报错」为最终语义 |
+| T-048 | 统一 simple 图容量语义：`bind_graph` 的 `base_m` 分支补容量校验，或改写对应验收表述 | 待实施 | 低 | RobertTerisa | RobertTerisa | 2026-11-02 | 2026-12-06 | 本次新增 | 负责人 2026-11-02 提出。来源：阶段 1 落地 `generator/bind.py`。冲突点：19.18 要求「`bind_graph` 在 `simple` 且 `m > n(n-1)/2` 时报 `BindError`」，但 19.3 参考实现只在 `m` 的**下界**超容量时报错，`m` 上界超容量被静默裁剪到容量；且 `bind` 内写 `base_m` 时完全不校验容量。经代码核对：`n=5`、`simple=true`、`base_m="n*(n-1)"` 会不报错地产出 `m=20`（无向简单图容量为 10）。阶段 1 按参考实现原样落地，未擅自改行为。**2026-11-02 更新**：原 `generator_operation.md` 19.18 / 19.3 已随文档改写为 `generator/Readme.md` 而不再存在，本条锚点改为代码与测试（`generator/bind.py` 的 `bind_graph`；`generator/tests/` 当前不存在，测试锚点待补）。待定：在 `base_m` 分支补容量校验，或明确「超上界裁剪、下界不可行才报错」为最终语义 |
 | T-049 | 确认随机小和随机大生成逻辑被区分 | 待实施 | 低 | RobertTerisa | RobertTerisa | 2026-11-02 | 2026-11-02 | 本次新增 | 负责人 2026-11-02 提出 |
-| T-050 | `diff_runner` 在 router **成功**时透传 `[verify]` / `[warn]` 行，使唯一性信息进入 CLI 输出与评测记录 | 待实施 | 低 | RobertTerisa | RobertTerisa | 2026-11-17 | 2026-11-17 | agent_development_new.md §6 D3.1 | 只透传以 `[verify]` / `[warn]` 开头的行；不改 `[data-source]` / `[gen]` 文案、不改退出码、不改 CLI 参数与输出格式。原因：`run_external_generator()` 只在入口返回码非 0 时拼接 stdout/stderr，成功时两条流被丢弃（2026-11-17 实测：端到端 AC 轮次的 CLI 输出与评测记录里 `[gen]` / `[verify]` / `[warn]` 均不出现），导致唯一性与 coverage 账本只在直接运行 `router.py` 时可见 |
-| T-051 | router 支持 `generation.coverage`：生成器默认全跑 + 否决清单，消灭「spec 漏写即静默消失」 | 部分实施 | 低 | 待指定 | 待指定 | 2026-11-17 | 2026-11-17 | agent_development_new.md §3 | 代码已落地、自测通过、待验收（执行人待负责人补填）。实现：`router.py` 的 `expand_coverage()` / `_report_coverage()` / `_verify_evidence()` / `_check_plan()` / `_expect_list()` / `_dup_groups()`，以及 `generation.cases[]` 变可选、`cases[].name` 用例标签、manifest 新增可选字段 `files[].name` 与顶层 `coverage`；coverage 语义错误统一 `code=invalid-coverage`，`exclude[].generator` 未注册复用 `unsupported-generator`；`repeat:"auto"` 必须显式声明 `target_groups`（普通/图论 50，搜索类 20）。唯一性（`[verify]` / `[warn]`）与 `ordinal` 进种子属于 T-051 同期落地的 §2 任务 A，见 `generator/Readme.md` §12。实施顺序 B → A → C |
+| T-050 | `diff_runner` 在 router **成功**时透传 `[verify]` / `[warn]` 行，使唯一性信息进入 CLI 输出与评测记录 | 待实施 | 低 | RobertTerisa | RobertTerisa | 2026-11-17 | 2026-12-06 | 2026-12-06 工作区核对（原来源 agent_development_new.md 当前不存在） | 只透传以 `[verify]` / `[warn]` 开头的行；不改 `[data-source]` / `[gen]` 文案、不改退出码、不改 CLI 参数与输出格式。原因：`run_external_generator()` 只在入口返回码非 0 时拼接 stdout/stderr，成功时两条流被丢弃（2026-11-17 实测：端到端 AC 轮次的 CLI 输出与评测记录里 `[gen]` / `[verify]` / `[warn]` 均不出现），导致唯一性与 coverage 账本只在直接运行 `router.py` 时可见 |
+| T-051 | router 支持 `generation.coverage`：生成器默认全跑 + 否决清单，消灭「spec 漏写即静默消失」 | 部分实施 | 低 | 待指定 | 待指定 | 2026-11-17 | 2026-12-06 | 2026-12-06 工作区核对（原来源 agent_development_new.md 当前不存在） | 代码已落地、自测通过、待验收（执行人待负责人补填）。实现：`router.py` 的 `expand_coverage()` / `_report_coverage()` / `_verify_evidence()` / `_check_plan()` / `_expect_list()` / `_dup_groups()`，以及 `generation.cases[]` 变可选、`cases[].name` 用例标签、manifest 新增可选字段 `files[].name` 与顶层 `coverage`；coverage 语义错误统一 `code=invalid-coverage`，`exclude[].generator` 未注册复用 `unsupported-generator`；`repeat:"auto"` 必须显式声明 `target_groups`（普通/图论 50，搜索类 20）。唯一性（`[verify]` / `[warn]`）与 `ordinal` 进种子属于 T-051 同期落地的 §2 任务 A，见 `generator/Readme.md` §12。实施顺序 B → A → C |
 
 ---
 
@@ -237,6 +233,59 @@ Agent 在输出任何对拍/测评结果时，必须明确声明：
 
 | 日期 | commit | 内容 | 状态 |
 |---|---|---|---|
+| 2026-12-06 | `0a45c48` | docs:筛选常规生成器无法覆盖形态 | 已合并 |
+| 2026-12-06 | `db27843` | docs:筛选常规生成器无法覆盖形态 | 已提交 |
+| 2026-12-06 | `86cdcaa` | docs:收集错误选型 | 已合并 |
+| 2026-12-06 | `c4cabb0` | docs:收集错误选型 | 已合并 |
+| 2026-12-05 | `95de587` | 第六周任务:收集错法 | 已提交 |
+| 2026-12-05 | `5a100e1` | fix:移除误上传的.vscode文件 | 已提交 |
+| 2026-12-04 | `85d4376` | docs(buglog): 补充第6周（口头）任务：博客链接与 5 条图论错法 | 已提交 |
+| 2026-12-02 | `2ea8129` | fix:修复LLM可能擅自绕过对拍器验证 | 已合并 |
+| 2026-12-02 | `5ab5c9c` | fix:修复LLM可能擅自绕过对拍器验证 | 已提交 |
+| 2026-11-29 | `ded9f97` | feat:新增震荡数据生成器 | 已合并 |
+| 2026-11-29 | `5e73905` | feat:将对拍器拆分为多个模块 | 已合并 |
+| 2026-11-28 | `5326582` | 将对拍器拆分为多个模块 | 已提交 |
+| 2026-11-25 | `cda28b1` | feat(generator): 新增两段式序列生成器（第5周） | 已提交 |
+| 2026-11-19 | `1f9c22e` | chore:更新第5周任务 | 已合并 |
+| 2026-11-19 | `8851fb3` | chore:更新第5周任务 | 已提交 |
+| 2026-11-18 | `ec34db2` | feat:v0.6发布 | 已合并 |
+| 2026-11-18 | `ceb7d6d` | feat:v0.6发布 | 已提交 |
+| 2026-11-16 | `b7320f7` | feat:序列数据生成器就绪 | 已合并 |
+| 2026-11-15 | `195cfdd` | chore: 同步 main（对拍器读取 TL 信息） | 已合并 |
+| 2026-11-15 | `948e029` | feat(generator): 补齐随机小/随机大/全相等的 CLI 版本 | 已提交 |
+| 2026-11-14 | `ec73432` | feat:对拍器可从题目.md中读取TL信息 | 已合并 |
+| 2026-11-12 | `56a7571` | 新增 对拍器可从题目.md中读取TL信息 | 已提交 |
+| 2026-11-11 | `333b99c` | feat(generator): 第4周序列生成器改为 CLI 传参 | 已提交 |
+| 2026-11-11 | `e40f9ce` | feat(week_log): 第3周递增递减序列生成器 | 已提交 |
+| 2026-11-02 | `7c5307d` | feat:v0.5发布 | 已合并 |
+| 2026-11-02 | `dcca91c` | feat:v0.5发布 | 已提交 |
+| 2026-11-01 | `d024952` | Merge pull request #8 from RobertTerisa/dev/diff_runner | 已合并 |
+| 2026-11-01 | `a2015e4` | 拆解对拍器日志输出部分 | 已提交 |
+| 2026-11-01 | `62f975a` | chore:更新任务日志模板 | 已合并 |
+| 2026-11-01 | `2830e8a` | chore:更新任务日志模板 | 已提交 |
+| 2026-11-01 | `47ee23d` | chore:yunhuier的week1、week2任务提交 | 已合并 |
+| 2026-10-31 | `9cef381` | docs(week_log): 证据清单说明 exe 依 .gitignore 不入库 | 已提交 |
+| 2026-10-31 | `d15e854` | fix:移除二进制文件 | 已提交 |
+| 2026-10-31 | `9e6d2ad` | chore: 合并 main 的最新 .gitignore | 已合并 |
+| 2026-10-31 | `adf7786` | 拆解对拍器日志输出部分 | 已提交 |
+| 2026-10-31 | `512dbc8` | chore:更新.gitignore | 已合并 |
+| 2026-10-31 | `e63711a` | chore:更新.gitignore | 已提交 |
+| 2026-10-30 | `8736886` | feat(week_log): 第2周四个数据生成器与验收记录 | 已提交 |
+| 2026-10-30 | `4b365ed` | docs(week_log): 补全第1周任务日志与流程测试证据 | 已提交 |
+| 2026-10-25 | `bad24ae` | Merge pull request #5 from RobertTerisa/dev/owner | 已合并 |
+| 2026-10-25 | `6113955` | chore:更新第二周任务 | 已提交 |
+| 2026-10-24 | `744364b` | Merge pull request #4 from RobertTerisa/dev/diff_runner | 已合并 |
+| 2026-10-18 | `fc32ce3` | 对拍题目UVA10364 | 已提交 |
+| 2026-10-17 | `026baa2` | Merge remote-tracking branch 'origin/main' into dev/diff_runner | 已合并 |
+| 2026-10-17 | `94883ef` | Merge pull request #3 from RobertTerisa/dev/owner | 已合并 |
+| 2026-10-17 | `30f0939` | feat:v0.4发布 | 已提交 |
+| 2026-10-15 | `6e80986` | Merge branch 'main' of https://github.com/RobertTerisa/AIOJ_release into dev/diff_runner | 已合并 |
+| 2026-10-15 | `34a8ec3` | Merge pull request #2 from RobertTerisa/dev/owner | 已合并 |
+| 2026-10-15 | `2bcf4a3` | chore:更新开发手册 | 已提交 |
+| 2026-10-15 | `4290c99` | test by qdssl-1023 | 已提交 |
+| 2026-10-15 | `9bf2a77` | Merge pull request #1 from RobertTerisa/dev/owner | 已合并 |
+| 2026-10-15 | `057f81c` | chore:转入团队协作,设置为public | 已提交 |
+| 2026-10-12 | `aceb8f7` | feat:v0.3发布 | 已提交 |
 | 2026-10-11 | `a407415` | 修复 `.gitignore` | 已部署 |
 | 2026-10-11 | `b00b82f` | 不再提交本地开发日志 `develop_log.md`（含本机目录） | 已部署 |
 | 2026-10-11 | `81de335` | v0.2 发布：工作区配置、自动定位、产物外置、模板、`.gitignore`、文档更新、移除题号生成器与 pycache | 已部署 |
@@ -244,7 +293,9 @@ Agent 在输出任何对拍/测评结果时，必须明确声明：
 | 2026-10-10 | `ccfc2ab` | 修改 `Readme.md` | 已部署 |
 | 2026-10-10 | `51f01bd` | AIOJ-release 初始发布 | 已部署 |
 
-当前 `main` 分支截至 `a407415`，与 `origin/main` 同步。
+当前 `main` 分支截至 `057f81c`，落后 `origin/main` 51 个提交；`dev/owner` 本地截至 `0a45c48`，领先 `origin/dev/owner` 1 个提交。
+
+> 补录说明：新增行按当前 `dev/owner` 的提交历史补录，内容取自 commit subject；merge commit 标记为「已合并」，其余标记为「已提交」。
 
 ### 4.2 v0.2 已完成的实现
 
@@ -264,10 +315,10 @@ Agent 在输出任何对拍/测评结果时，必须明确声明：
 ### 4.3 当前实际使用状态（未入库内容）
 
 - 私有工作区配置当前位于 `D:/AIOJ_release/aioj.workspace.json`，已被 `.gitignore` 忽略。
-- 该配置中的 `workspace` 指向 `D:/ICPC case/Judge`；题目、输出目录仍落在真实工作区。
-- 真实工作区为 `D:/ICPC case/Judge`，其中已有 `P9228`、`UVA10364` 等完整题目目录。
-- 工作区中仍存在一份旧的 `diff_runner` 副本；当前真源以 `AIOJ_release/diff_runner/diff_runner.py` 为准。
-- `D:/ICPC case/Judge/.gitignore` 已作为本地保护文件存在；是否在 Judge 仓库提交由负责人决定。
+- 该配置中的 `workspace` 指向 `D:/ICPC case/Judge`，但该目录当前不存在；`problems_dirs` 仍按 Judge、Luogu、MATIJI 顺序查找，实际命中 Luogu / MATIJI 下的题目目录。
+- `generators_dir`、`discussion_dir`、`records_dir`、`data_dir` 当前分别指向 `D:/ICPC case/generators`、`D:/ICPC case/discussion_records`、`D:/ICPC case/evaluation_records`、`D:/ICPC case/test_data`。
+- `evaluation_records/` 与 `discussion_records/` 中仍保留 UVA10364、P9228 等历史记录，但 `D:/ICPC case/Judge` 下没有对应题目目录。
+- 工作区中仍存在一份旧的 `diff_runner` 副本；当前真源以 `AIOJ_release/diff_runner/` 为准。
 
 ### 4.4 文档整理说明
 
@@ -352,11 +403,19 @@ Agent 在输出任何对拍/测评结果时，必须明确声明：
 | T-041 | 待实施 → 已完成 | 生成入口输出合并与 tail 截断 | `GeneratorRunError.output`；`run_external_generator()` 用 `stdin=DEVNULL` / `stderr=STDOUT` / `PYTHONIOENCODING=utf-8` / Python 入口 `-u`；`_tail()` 总长 ≤2000 且首尾不重叠；`main()` 打印 `--- router output (tail) ---`；文档统一改为「合并后的首尾片段部分打印，非原样透传」 |
 | T-042 | 待实施 → 已完成 | router 模式只消费 `status=ok` 的 manifest | `import hashlib`；`is_router_entry()`（只认 `router.py`）；`load_cases_from_manifest()`（schema/status/run_seed/files/路径安全/后缀/重复/读取/sha256 全链路校验，失败抛 `GeneratorRunError`）；`run_external_generator()` 成功分支按入口类型分流，native 入口保留目录扫描并打印 `[警告]`；旧 `.in` 不删除 |
 | T-046 | 待实施 → 已完成 | router 临时目录生命周期与清理策略 | `ROUTER_TMP_MARKER`；`cleanup_stale_tmp()`（只清带标记且非当前 seed 的 `.tmp_*`，symlink/junction 不跟随，失败打印 `[警告]`）；当前 seed 目录缺标记时拒绝删除并退 `2`；成功清理失败打印 `[警告] 临时目录清理失败（数据已发布）`；失败保留并打印 `[router error] 临时目录已保留: <路径>`（同一轮只打印一次） |
-| T-043 | 待实施 → 已完成 | 文档与现行代码对齐 | 已修正 §2.1 目录树（区分「当前实际结构」与「规划未创建」，列出 5 个 `cpp/sequence/*.cpp`）、§5.2 生成器失败尾部说明、§14 退出码覆盖范围、§17 图论/字符串校验「部分已实现 + 待 T-044」；T-040/041/042/046 的文案变更已同步 |
+| T-043 | 待实施 → 已完成 | 文档与现行代码对齐 | 已修正 §2.1 目录树（区分「当前实际结构」与「规划未创建」，列出 5 个 `cpp/sequence/*.cpp`；2026-12-06 复核：现为 6 个，新增 `seq_bimodal`）、§5.2 生成器失败尾部说明、§14 退出码覆盖范围、§17 图论/字符串校验「部分已实现 + 待 T-044」；T-040/041/042/046 的文案变更已同步 |
 
 - 连带更新：§0 摘要表新增「对拍器退出码 / 缺文件提示 / router 错误输出 / 生成器预检 / 生成入口输出回传 / router 临时目录」六行，并更新「数据来源」「测试数据落点」两行；§1.3 / §1.4 / §1.5 / §1.6 同步为现行行为。
-- 验收状态：代码与文档均已自测通过（T-039 回归套件 24/24；各待办的分项自测见 agent_development.md 对应条目），**尚未提交**，等待负责人验收后再按主题分别 commit。
+- 验收状态：代码与文档均已自测通过（T-039 回归套件 24/24；各待办的分项自测见 agent_development.md 对应条目），**尚未提交**，等待负责人验收后再按主题分别 commit。（2026-12-06 复核：后续提交已推进，当前本地 HEAD 为 `0a45c48`；具体提交对应关系待确认。）
 - 未处理（仍留在 §2 待办）：T-044（补全图论校验语义）、T-045（修正 `line_sensitive=true` 字符串校验）以及其余低优先级项。
+
+### 4.13 现状核对与文档同步（2026-12-06）
+
+- T-001：待实施 → 已完成。`diff_runner/readmd.py` 已解析题面 `AIOJ-META` 的 `TL:`，并作为 `--timeout` 的优先来源。
+- T-033：待实施 → 已完成。`diff_runner.py` 已实现 `[input-missing]`、`InputMissingError` 与退出码 `3`，缺失项一次性收集。
+- T-038：待实施 → 部分实施。已有 `generator/validate.py`，router 调用 `validate_in()` / `verify_content()`；完整规格校验仍待补。
+- 文档同步：统一 Time Limit 说法为 1s；同步 6 个序列生成器注册状态；移除根 `Readme.md` 中图论支持勾选；按当前代码修补数据来源、router、`cases.json`、TLE 熔断、工作区路径等表述。
+- 待确认：`agent_development_new.md` 当前不存在；`generator/tests/test_bind.py` 与 `generator/tests/test_e2e.py` 引用的目录尚未创建。
 
 ## 5. 历史归档
 
