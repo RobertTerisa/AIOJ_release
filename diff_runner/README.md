@@ -4,9 +4,11 @@
 
 ## 目录约定
 
-- `diff_runner/`：对拍器
-- `evaluation_records/`：自动生成的评测记录
-- `discussion_records/`：题目讨论、Debug 过程整理成的 Markdown
+- `diff_runner/`：对拍器（已拆分为 `diff_runner.py`、`config.py`、`data_class.py`、`data_generation.py`、`readmd.py` 等）
+- `generator/`：数据生成路由层（router、cutter、校验、发布、C++ 生成器）
+- `<data_dir>/`：测试数据，默认 `<工作区>/test_data`
+- `<records_dir>/`：自动生成的评测记录，默认 `<工作区>/evaluation_records`
+- `<discussion_dir>/`：题目讨论、Debug 过程整理成的 Markdown，默认 `<工作区>/discussion_records`
 
 ## 基本用法
 
@@ -16,15 +18,15 @@ python diff_runner\diff_runner.py `
   --problem-md UVA10364\UVA10364.md `
   --user UVA10364\UVA10364.cpp `
   --correct UVA10364\UVA10364_correct.cpp `
-  --generator diff_runner\generators\UVA10364_generator.py `
+  --generator <generators_dir>\<题号>_generator.py `
   --seed 123 `
-  --timeout 10
+  --timeout 1
 ```
 
 ## 配置文件用法
 
 ```powershell
-python diff_runner\diff_runner.py --config diff_runner\sample_config.json
+python diff_runner\diff_runner.py --config <配置文件>.json
 ```
 
 配置文件中可以写：
@@ -35,9 +37,9 @@ python diff_runner\diff_runner.py --config diff_runner\sample_config.json
   "problem_md": "../UVA10364/UVA10364.md",
   "user": "../UVA10364/UVA10364.cpp",
   "correct": "../UVA10364/UVA10364_correct.cpp",
-  "generator": "generators/UVA10364_generator.py",
-  "out_dir": "../evaluation_records",
-  "timeout": 10,
+  "generator": "sample_generator.py",
+  "out_dir": "../evaluation_records/UVA10364",
+  "timeout": 1,
   "compiler": "g++",
   "std": "c++17"
 }
@@ -47,23 +49,31 @@ python diff_runner\diff_runner.py --config diff_runner\sample_config.json
 
 ## 测试用例来源
 
-二选一：
+显式来源（一次只能指定一个）：
 
 ```text
+--cases <cases.json>
 --in-dir <包含 .in 文件的目录>
 --generator <python文件>
+--generator-exe <router.py 或原生 exe>
 ```
 
-`--in-dir` 和 `--generator` 会自动把用例保存到：
+未显式指定时，对拍器按以下优先级自动发现：
 
 ```text
-test_data\<题目名>\cases.json
+<题目目录>/IN/*.in
+> 工具目录/generator/router.py + <题目目录>/<题号>.generator.json
+> <题目目录>/<题号>_generator.exe
+> <generators_dir>/<题号>_generator.py
+> <题目目录>/<题号>_generator.py
 ```
+
+`--in-dir` / `--generator` 会按工作区配置保存到 `<data_dir>/<题号>/cases.json`；`--no-cases-json` 可关闭。router 模式只写 `<data_dir>/<题号>/*.in`，不写 `cases.json`；`--cases` 模式不写。
 
 用户只需要：
 
 - 有 `IN` 文件夹时，在里面放 `.in` 文件；
-- 没有 `IN` 时，使用数据生成器。
+- 没有 `IN` 时，优先使用 router（`<题号>.generator.json` + `<题号>.cutter.py`）；没有 router 再使用生成器。
 
 生成器格式：
 
@@ -79,8 +89,10 @@ def generate_cases(seed=None):
 默认评测结果写入：
 
 ```text
-evaluation_records/<题目名>/<题目名>_diff_<时间戳>_submission_<次数>.md
+<records_dir>/<题目名>/<题目名>_diff_<时间戳>_submission_<次数>.md
 ```
+
+无工作区配置时，`<records_dir>` 默认为 `evaluation_records`。
 
 不指定 `--submission` 时，对拍器会自动按当前输出目录里已有的同题记录递增提交次数。
 
@@ -90,8 +102,10 @@ evaluation_records/<题目名>/<题目名>_diff_<时间戳>_submission_<次数>.
 - 题解输出
 - 用户输出
 - 双方耗时
-- 状态：AC / WA / TLE / RE 等
+- 状态：AC / WA / TLE / RE / 参考TLE / 参考RE 等
 - 统计
+- 数据来源 / 生成入口 / run_seed / manifest 路径（router 模式）
+- 熔断原因 / 已执行 / 未执行用例（TLE 熔断时）
 
 ## 状态说明
 
@@ -103,6 +117,8 @@ evaluation_records/<题目名>/<题目名>_diff_<时间戳>_submission_<次数>.
 - `参考RE`：题解程序运行错误
 
 MLE 需要额外的内存监控；当前版本不主动检测 MLE。
+
+TLE 熔断：默认 `--tle-policy stop`。参考 TLE / 参考 RE 立即停止；用户 TLE 达到 5 组后停止。使用 `--tle-policy continue` 可恢复为跑完全部用例。
 
 ## 退出码
 
@@ -129,4 +145,4 @@ copy template.aioj.workspace.json aioj.workspace.json
 python <工具目录>\diff_runner\diff_runner.py --workspace-config aioj.workspace.json --name UVA10364
 ```
 
-如果当前目录就是工作区根目录，可省略 `--workspace-config`。`problems_dirs` 支持数组，按顺序取第一个命中的 `<题号>/`；题解优先 `<题号>_correct.cpp`，找不到回退 `<题号>_solution.cpp`；数据优先 `IN/*.in`，否则找 `generators_dir/<题号>_generator.py`。产物默认写入配置中的 `data_dir`、`records_dir`。
+如果当前目录就是工作区根目录，可省略 `--workspace-config`。`problems_dirs` 支持数组，按顺序取第一个命中的 `<题号>/`；题解优先 `<题号>_correct.cpp`，找不到回退 `<题号>_solution.cpp`；数据来源按“显式 CLI > `IN/*.in` > router > 题目级 exe > 旧 Python 生成器”自动发现。产物默认写入配置中的 `data_dir`、`records_dir`；router 模式写 `*.in` 和 manifest，旧流程写 `cases.json`。

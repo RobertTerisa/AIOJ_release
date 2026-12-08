@@ -8,7 +8,8 @@
 
 
 二.项目架构
- - diff_runner:对拍器本体，内部的readme.md 提供了单独使用此对拍器的相关注意事项，AGENT_USAGE.md是面向agent的对拍器使用指南。题目专用生成器现在放在工作区配置的 generators_dir 下，工具仓库本身不放题号文件；唯一例外是 `week_log/` 文件夹，用于存放每周任务所需的题目材料（含二进制产物）。
+ - diff_runner:对拍器本体，内部的 README.md 提供了单独使用此对拍器的相关注意事项，AGENT_USAGE.md 是面向 agent 的对拍器使用指南。对拍器已拆分为多个模块（diff_runner.py、config.py、data_class.py、data_generation.py、readmd.py）。
+ - generator:数据生成路由层，包含 router.py、cutter、校验、发布和 C++ 生成器。题目级 `<题号>.generator.json` 与 `<题号>.cutter.py` 放在题目目录；C++ 生成器源码/编译产物在工具仓库 `generator/` 下；旧 Python 生成器放在工作区配置的 `generators_dir` 下。工具仓库本身不放题号文件；唯一例外是 `week_log/` 文件夹，用于存放每周任务所需的题目材料（含二进制产物）。
  - discussion_records:用于存放人机交互记录
  - evaluation_records:用于存放对拍记录
  - test_data:用于存放生成器生成的对拍数据
@@ -23,15 +24,18 @@
       name: './monitor-plugin/monitor.mjs'
    ```
 
-2. 题目应建立文件夹放在当前目录内，文件夹名字即为题号，在文件夹内应放置3个文件：
+2. 题目应建立 `<题号>/` 文件夹，放在 `aioj.workspace.json` 的 `problems_dirs` 所列目录内；文件夹名字即为题号，在文件夹内应放置3个文件：
    - 题号.cpp:该文件为用户所写的代码
    - 题号_correct.cpp或题号_solution.cpp:该文件为题解代码，用于对拍。
    - 题号.md:题面，用于生成数据。
   
 
-3. 数据来源于以下两处：
-   - 用户在题目文件夹中建立IN文件夹并在其中放置包含样例的.in文件
-   - 生成器自动生成样例
+3. 数据来源（未显式指定时按优先级从高到低）：
+   - 显式 CLI：`--cases` / `--in-dir` / `--generator` / `--generator-exe`
+   - 题目文件夹下的 `IN/*.in`
+   - 默认 router：`generator/router.py` + `<题号>.generator.json`
+   - 题目目录下的 `<题号>_generator.exe`
+   - 工作区 `generators_dir` 或题目目录下的 `<题号>_generator.py`
   
 
 4. 对拍器调用命令
@@ -42,7 +46,7 @@
     --user <题号>\<题号>.cpp `
     --correct <题号>\<题号>_correct.cpp `
     --in-dir <题号>\IN `
-    --timeout 10
+    --timeout 1
     ```
     如果题解文件叫 <题号>_solution.cpp，
 则把 --correct <题号>\<题号>_correct.cpp
@@ -59,13 +63,13 @@
     --correct <题号>\<题号>_correct.cpp `
     --generator <generators_dir>\<题号>_generator.py `
     --seed 123 `
-    --timeout 10
+    --timeout 1
     ```
 
 
-    --in-dir 和 --generator 二选一
-6. 测试样例会自动保存至 test_data\<题号>\cases.json
-7. 评测记录会自动保存到 evaluation_records\<题号>\<题号>_diff_<时间戳>_submission_<次数>.md
+    显式数据来源一次只能指定一个；未指定时由对拍器按上面的优先级自动发现
+6. `--in-dir` / `--generator` 旧流程会把用例保存至 `<data_dir>\<题号>\cases.json`；router 模式只写 `<data_dir>\<题号>\*.in`（不写 `cases.json`），`--no-cases-json` 可关闭旧流程的保存。
+7. 评测记录会自动保存到 `<records_dir>\<题号>\<题号>_diff_<时间戳>_submission_<次数>.md`（无工作区配置时 `records_dir` 默认为 `evaluation_records`）。
 
 ### 三.5 工作区配置（推荐）
 
@@ -89,7 +93,7 @@ copy template.aioj.workspace.json aioj.workspace.json
   "discussion_dir": "D:/ICPC case/Judge/discussion_records",
   "records_dir": "D:/ICPC case/Judge/evaluation_records",
   "data_dir": "D:/ICPC case/Judge/test_data",
-  "timeout": 10,
+  "timeout": 1,
   "compiler": "g++",
   "std": "c++17"
 }
@@ -106,7 +110,7 @@ copy template.aioj.workspace.json aioj.workspace.json
 | `discussion_dir` | 否 | `<工作区>/discussion_records` | 讨论整理目录 |
 | `records_dir` | 否 | `<工作区>/evaluation_records` | 评测记录目录 |
 | `data_dir` | 否 | `<工作区>/test_data` | 测试数据目录 |
-| `timeout` | 否 | `10` | 默认超时秒数 |
+| `timeout` | 否 | `1` | 默认超时秒数 |
 | `compiler` | 否 | `g++` | C++ 编译器 |
 | `std` | 否 | `c++17` | C++ 标准 |
 
@@ -136,12 +140,12 @@ python <工具目录>\diff_runner\diff_runner.py --name <题号>
 - 题面：`<题号>/<题号>.md`；
 - 用户代码：`<题号>/<题号>.cpp`；
 - 题解：优先 `<题号>_correct.cpp`，找不到则回退 `<题号>_solution.cpp`；
-- 数据来源：优先题目文件夹下的 `IN/*.in`，否则使用 `generators_dir/<题号>_generator.py`；
+- 数据来源：显式 CLI > `IN/*.in` > 默认 router + `<题号>.generator.json` > 题目目录 `<题号>_generator.exe` > `generators_dir` 或题目目录下的 `<题号>_generator.py`；
 - 散装单文件（`<题号>.cpp` 直接放在平台目录里）暂不支持对拍，需要先整理成 `<题号>/` 结构。
 
 产物默认落点：
 
-- 测试数据：`<data_dir>/<题号>/cases.json`
+- 测试数据：旧流程为 `<data_dir>/<题号>/cases.json`；router 模式为 `<data_dir>/<题号>/*.in`
 - 评测记录：`<records_dir>/<题号>/<题号>_diff_<时间戳>_submission_<次数>.md`
 - 讨论整理：`<discussion_dir>/<题号>/BUGLOG.md`（由 Agent 手动写入，工具不会自动写）
 
@@ -151,7 +155,7 @@ python <工具目录>\diff_runner\diff_runner.py --name <题号>
 - 找不到工作区配置且只给 `--name` 时，工具会报错并提示复制模板；
 - 如果显式提供全部文件路径，旧命令仍然可以运行；
 - `discussion_records/` 默认整体被 `.gitignore` 忽略；如果希望把某个 `BUGLOG.md` 提交到仓库，需要手动 `git add -f` 或添加 ignore 例外。
-- 可以通过<!--AIOJ-META TL:ML:--\>标签指定每道题的Time Limit 和Memory Limit(后续支持)
+- 可以通过题面中的 `<!-- AIOJ-META ... TL: 1.00s ... -->` 指定 Time Limit；当前只解析 `TL:` 数值（可带 `s`），Memory Limit 尚未实现。
 
   
 ### 三.6 新工作流：路由生成 `.in` → cutter 排版 → 对拍器消费
@@ -196,7 +200,7 @@ python <工具目录>\diff_runner\diff_runner.py `
 与旧流程的差别：
 
 - 数据落点：router 模式写 `<data_dir>/<题号>/*.in`，**不写 `cases.json`**；`--in-dir` / `--generator` 仍写 `cases.json`；
-- 数据来源优先级：显式 CLI > `IN/*.in` > 默认 router + spec > `<题号>_generator.exe` > 旧 Python 生成器；**显式 CLI 覆盖 IN**；
+- 数据来源优先级：显式 CLI > `IN/*.in` > 默认 router + spec > `<题号>_generator.exe` > 旧 Python 生成器（`generators_dir` 或题目目录）；**显式 CLI 覆盖 IN**；
 - 失败时：router 报错会直接终止并打印 `[router error]` / `[数据生成失败]`，**不会静默回退**到旧生成器；
 - 评测记录会多出「数据来源 / 生成入口 / run_seed / manifest 路径」四项。
 
@@ -206,8 +210,6 @@ python <工具目录>\diff_runner\diff_runner.py `
 四.目前支持情况
 - [x] 普通OJ题普通情况 
 - [x] 普通OJ题极端情况
-- [x] 非交互图论题普通情况
-- [x] 非交互图论题极端情况(参见AGENTS.md中的<图论数据生成与极端样例规则>)
 - [ ] 多解题目
 - [ ] Special Judge外挂
 - [ ] MLE检测

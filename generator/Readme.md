@@ -72,9 +72,14 @@ AIOJ_release/
 │           ├── seq_random_large.cpp
 │           ├── seq_increasing.cpp
 │           ├── seq_decreasing.cpp
-│           └── seq_all_equal.cpp
+│           ├── seq_all_equal.cpp
+│           └── seq_bimodal.cpp
 └── diff_runner/
-    └── diff_runner.py
+    ├── diff_runner.py
+    ├── config.py
+    ├── data_class.py
+    ├── data_generation.py
+    └── readmd.py
 ```
 
 编译产物（不入库，`.gitignore` 忽略 `*.exe`）：
@@ -86,13 +91,13 @@ generator/bin/
 └── string/     # 预留
 ```
 
-> 上表是**当前实际结构**（2026-11-12 核对）。以下为**规划但尚未创建**，不要当成现状：
+> 上表是**当前实际结构**（2026-12-06 核对）。以下为**规划但尚未创建**，不要当成现状：
 >
 > - `generator/cpp/<其它模式>/`：图论、字符串生成器源码尚未落地；
 > - `generator/tests/`：单元测试 / 端到端测试目录尚未创建；
-> - `generator/bin/<kind>/`：编译产物目录，`*.exe` 被 `.gitignore` 忽略，需要自行编译生成。
+> - `generator/bin/<kind>/`：编译产物目录在仓库中不入库（`*.exe` 被 `.gitignore` 忽略）；fresh clone 后需要自行编译，当前工作区已有 `generator/bin/sequence/*.exe`。
 >
-> **实际可用以 `generator/registry.py` 的 `GENERATORS` 为准**：目前只有 `seq_random_small` 处于注册状态，`seq_random_large` / `seq_increasing` / `seq_decreasing` / `seq_all_equal` 的源码已存在但注册项仍是注释状态。
+> **实际可用以 `generator/registry.py` 的 `GENERATORS` 为准**：当前已注册 `seq_random_small` / `seq_random_large` / `seq_increasing` / `seq_decreasing` / `seq_all_equal` / `seq_bimodal`，`python generator/router.py --list-generators` 在本机应显示 6 个 `ready`（前提是 exe 已编译）。
 
 ### 2.2 题目目录（工作区）
 
@@ -321,11 +326,20 @@ python <工具目录>/generator/router.py `
 
 ### 5.2 序列生成器参数（当前支持）
 
-目前只有一个已实现的模式：`seq_random_small`（小范围随机）。
+当前已实现并注册 6 个序列模式：
+
+| id | 行为 |
+|---|---|
+| `seq_random_small` | 小范围随机序列 |
+| `seq_random_large` | 大规模随机序列（实现同随机小，面向满量级用法） |
+| `seq_increasing` | 严格递增序列 |
+| `seq_decreasing` | 严格递减序列 |
+| `seq_all_equal` | 全相等序列 |
+| `seq_bimodal` | 两段式（双峰）随机序列：只在上 30% / 下 30% 取值 |
 
 ```powershell
 seq_random_small.exe --seed 123 --out case_001.in --append --array 10,1,60
-seq_random_small.exe --seed 456 --out case_001.in --append --array 10,1,60 --array 20,1,1000000000
+seq_bimodal.exe --seed 456 --out case_001.in --append --array 20,1,1000000000
 ```
 
 | 参数 | 必填 | 取值 | 说明 |
@@ -767,7 +781,7 @@ python generator/router.py --spec <题号>.generator.json --output-dir <目录> 
 [router error] code=unsupported-generator
 [router error] message=未注册的生成器: graph_chain
 [router error] generator=graph_chain
-[router error] available=seq_random_small
+[router error] available=seq_random_small, seq_random_large, seq_increasing, seq_decreasing, seq_all_equal, seq_bimodal
 [router error] hint=请改用已注册生成器，或由负责人实现、编译并注册该生成器
 ```
 
@@ -795,7 +809,7 @@ python generator/router.py --spec <题号>.generator.json --output-dir <目录> 
 
 **已知限制**
 
-- `GENERATORS` 目前只有 `seq_random_small`，且仓库内不保存 exe（`*.exe` 被忽略），需要自行编译后才会是 `ready`；
+- `GENERATORS` 当前注册了 6 个序列生成器（`seq_random_small` / `seq_random_large` / `seq_increasing` / `seq_decreasing` / `seq_all_equal` / `seq_bimodal`）；仓库内不保存 exe（`*.exe` 被忽略），fresh clone 后需要自行编译才会是 `ready`，当前工作区已存在对应 exe；
 - 图论 / 字符串生成器未实现（`graph_chain`、`str_random` 等在注册表里是注释状态）；
 - `publish` 不清理上一轮的旧 `.in`；router 模式靠 manifest 隔离旧 `.in`（只加载本次 manifest 列出的文件），非 router 入口仍按目录扫描；
 - 重复数据**只告警不阻塞**：`[verify]` / `[warn]` 不改退出码、不写 manifest；这两行经对拍器运行时不可见（T-050）；
@@ -815,4 +829,4 @@ python generator/router.py --spec <题号>.generator.json --output-dir <目录> 
 5. 在 `registry.py` 的 `GENERATORS` 里登记（未编译时保持注释）；
 6. `python generator/router.py --list-generators` 确认 `ready`；
 7. 用一个真实题目跑 `diff_runner` 验证：`[data-source]`、`.in` 结构、样例回放、AC 结果；
-8. 补一条端到端测试（参考 `generator/tests/test_e2e.py` 的桩生成器写法）。
+8. 补一条端到端测试；注意当前仓库尚未创建 `generator/tests/` 目录，可先按第 7 步手动端到端验证。

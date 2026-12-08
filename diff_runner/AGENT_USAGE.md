@@ -7,7 +7,7 @@
 
 ## 一、目录约定
 
-所有命令都在项目根目录下执行，下面全部使用相对路径。
+以下示例默认在项目根目录执行；使用工作区配置时，以配置中的 `data_dir` / `records_dir` / `discussion_dir` 为准。
 
 对拍器：
 
@@ -15,13 +15,13 @@
 diff_runner\diff_runner.py
 ```
 
-评测记录输出目录：
+评测记录输出目录（无工作区配置时）：
 
 ```text
 evaluation_records\
 ```
 
-题目讨论、Debug、优化记录目录：
+题目讨论、Debug、优化记录目录（无工作区配置时）：
 
 ```text
 discussion_records\
@@ -38,19 +38,20 @@ discussion_records\
 ```text
 diff_runner\sample_generator.py
 diff_runner\sample_config.json
-<generators_dir>\UVA10364_generator.py
+<generators_dir>\<题号>_generator.py
 ```
 
 ## 二、对拍器原则与参数总表
 
 - 对拍器本身不写死任何题目、用户代码或题解代码。
-- 每次运行必须通过参数提供：
+- 推荐使用工作区配置：只给 `--name` 即可自动定位题面、用户代码、题解和数据来源。
+- 也可以显式提供参数：
   - `--name`：题目名
   - `--problem-md`：题目 Markdown 路径
   - `--user`：用户代码路径
   - `--correct`：题解代码路径
-  - 测试数据来源：`--in-dir` 或 `--generator`，二选一
-  - `--out-dir`：评测记录输出目录；默认 `evaluation_records\<题目名>\`
+  - 测试数据来源：`--cases` / `--in-dir` / `--generator` / `--generator-exe` 之一
+  - `--out-dir`：评测记录输出目录；有工作区配置时默认 `<records_dir>\<题目名>\`，否则为 `evaluation_records\<题目名>\`
 - 对拍器会自动：
   1. 编译题解和用户代码；
   2. 逐组运行；
@@ -61,19 +62,24 @@ diff_runner\sample_config.json
 
 | 参数 | 含义 | 默认值 |
 |---|---|---|
-| `--config` | JSON 配置文件 | 无 |
+| `--config` | 旧的 JSON 配置文件 | 无 |
+| `--workspace-config` | 工作区配置文件 `aioj.workspace.json` | 当前目录存在时自动读取 |
 | `--name` | 题目名 | 题目 Markdown 文件名 |
-| `--problem-md` | 题目 Markdown 文件（必填；用工作区配置时可省略，由 `--name` 自动定位） | 无 |
+| `--problem-md` | 题目 Markdown 文件（工作区模式下可省略） | 无 |
 | `--user` | 用户代码 `.cpp` | 无 |
 | `--correct` | 题解代码 `.cpp` | 无 |
+| `--cases` | 测试用例 JSON 文件 | 无 |
 | `--in-dir` | 包含 `.in` 文件的目录 | 无 |
-| `--generator` | 数据生成器 Python 文件 | 无 |
+| `--generator` | 旧 Python 数据生成器 | 无 |
 | `--generator-exe` | 外部数据生成入口；可为 `router.py` 或原生 exe | 无 |
 | `--generator-params` | 传给 router 的 `<题号>.generator.json` 路径 | 无 |
 | `--generator-timeout` | 外部生成入口的超时秒数 | `600` |
 | `--no-cases-json` | 不写 `cases.json`（`--in-dir` / `--generator` 也生效） | 否 |
-| `--out-dir` | 评测记录输出目录 | `evaluation_records\<题目名>\` |
+| `--dataset` | 数据集名，用于区分同一道题的多套数据 | 无 |
+| `--cases-out` | 显式指定 `cases.json` 输出路径，优先级高于 `--dataset` | 无 |
+| `--out-dir` | 评测记录输出目录 | `<records_dir>\<题目名>\`；无工作区时为 `evaluation_records\<题目名>\` |
 | `--timeout` | 单个测试用例的用户程序超时秒数 | `1` |
+| `--tle-policy` | TLE 熔断策略：`stop`（默认）或 `continue` | `stop` |
 | `--compiler` | C++ 编译器 | `g++` |
 | `--std` | C++ 标准 | `c++17` |
 | `--seed` | 数据生成器随机种子 | 无 |
@@ -81,14 +87,16 @@ diff_runner\sample_config.json
 | `--build-dir` | 编译临时目录 | 系统临时目录 |
 | `--keep-build` | 保留编译和运行中间文件 | 否 |
 
-### 2.2 数据来源二选一
+### 2.2 显式数据来源与自动发现
 
-`--in-dir` 和 `--generator` 必须二选一。
+显式数据来源 `--cases` / `--in-dir` / `--generator` / `--generator-exe` 一次只能指定一个。
 
-- 有 `IN` 文件夹：使用 `--in-dir`
-- 需要动态生成数据：使用 `--generator`
+- 有 `IN` 文件夹：优先使用 `IN/*.in`（也可显式 `--in-dir`）
+- 有 `<题号>.generator.json` 与 `<题号>.cutter.py`：使用 router（见 2.3）
+- 需要动态生成数据：使用 `--generator` 或 `--generator-exe`
+- 不指定时按 2.4 的优先级自动发现。
 
-> 新增的路由生成方式见 2.3 / 2.4；旧的 `--in-dir` / `--generator` 行为完全不变。
+> 旧的 `--in-dir` / `--generator` 行为保持兼容。
 
 ### 2.3 路由生成方式：--generator-exe
 
@@ -105,7 +113,7 @@ python diff_runner\diff_runner.py `
 要点：
 
 - 入口是 `.py` 时对拍器用 `sys.executable` 调用；入口是原生 `.exe` 时直接执行；
-- 对拍器会自动追加 `--seed` / `--output-dir` / `--params` / `--manifest` 四个参数，`cwd` 设为入口所在目录；
+- 对拍器会自动追加 `--seed` / `--output-dir`；提供 `--generator-params` 时追加 `--params`，router 模式会追加 `--manifest`。`cwd` 设为入口所在目录；
 - `--seed` 不传时由对拍器生成 `run_seed`，并写入评测记录；
 - 入口是 `router.py` 时：**只加载本次 manifest `files[].in` 列出的用例**（`status` 必须是 `ok`，`run_seed` 必须与本次一致），目录里的旧 `.in` 不参与评测；manifest 缺失 / 非 `ok` / `run_seed` 不匹配 / 列出的 `.in` 不存在或哈希不符 → 整轮失败，不静默回退到目录扫描；
 - 入口是其它外部生成器（如 `xxx_router.py`、原生 `exe`）时：仍按目录扫描 `<data_dir>\<题号>\*.in`，并打印 `[警告]` 提示可能混入旧文件；
@@ -145,14 +153,14 @@ python diff_runner\diff_runner.py `
   --user <用户代码.cpp> `
   --correct <题解代码.cpp> `
   --in-dir <包含 .in 文件的文件夹> `
-  --timeout 10
+  --timeout 1
 ```
 
 对拍器会：
 
 1. 读取 `--in-dir` 目录下所有 `.in` 文件；
 2. 转换成对拍器内部使用的中间数据；
-3. 自动保存到 `test_data\<题目名>\cases.json`；
+3. 自动保存到 `<data_dir>\<题目名>\cases.json`（无工作区配置时为 `test_data\<题目名>\cases.json`；`--no-cases-json` 可关闭）；
 4. 使用这些用例运行对拍。
 
 注意：
@@ -199,8 +207,10 @@ cases = generate_cases(seed=seed)
 对拍器会把生成器返回的用例自动保存到：
 
 ```text
-test_data\<题目名>\cases.json
+<data_dir>\<题目名>\cases.json
 ```
+
+无工作区配置时为 `test_data\<题目名>\cases.json`。
 
 ### 4.2 调用模板
 
@@ -212,7 +222,7 @@ python diff_runner\diff_runner.py `
   --correct <题解代码.cpp> `
   --generator <generators_dir>\<题目名>_generator.py `
   --seed 123 `
-  --timeout 10
+  --timeout 1
 ```
 
 例如 UVA10364：
@@ -225,7 +235,7 @@ python diff_runner\diff_runner.py `
   --correct UVA10364\UVA10364_correct.cpp `
   --generator <generators_dir>\UVA10364_generator.py `
   --seed 123 `
-  --timeout 10
+  --timeout 1
 ```
 
 ## 五、任意题目的标准流程
@@ -246,16 +256,17 @@ python diff_runner\diff_runner.py `
 
 ### 5.2 选择数据来源
 
-优先检查题目文件夹下是否有 `IN` 文件夹。
+优先检查题目目录下是否有 `IN` 文件夹。
 
 - 如果存在 `IN` 文件夹，并且里面有 `.in` 文件：
-  - 使用 `--in-dir`；
+  - 优先使用 `IN/*.in`；
   - 不需要再写生成器；
-  - 对拍器会自动保存 `test_data\<题目名>\cases.json`。
+  - 旧流程会自动保存 `<data_dir>\<题目名>\cases.json`。
 - 如果 `IN` 不存在或里面没有 `.in` 文件：
-  - 在 `<generators_dir>\` 下新建 `<题目名>_generator.py`；
-  - 实现 `generate_cases(seed=None)`；
-  - 对拍器会自动保存 `test_data\<题目名>\cases.json`。
+  - 优先检查 `<题号>.generator.json` + `<题号>.cutter.py`，使用 router；
+  - 否则检查题目目录 `<题号>_generator.exe`；
+  - 最后才在 `<generators_dir>\` 或题目目录下新建 `<题目名>_generator.py`，实现 `generate_cases(seed=None)`；
+  - 旧流程会自动保存 `<data_dir>\<题目名>\cases.json`。
 
 ### 5.3 生成器建议包含的数据
 
@@ -278,13 +289,13 @@ python "<generators_dir>\<题目名>_generator.py"
 使用 `.in` 文件夹：
 
 ```powershell
-python diff_runner\diff_runner.py --name <题目名> --problem-md <题目.md> --user <用户代码.cpp> --correct <题解代码.cpp> --in-dir <题目文件夹>\IN --timeout 10
+python diff_runner\diff_runner.py --name <题目名> --problem-md <题目.md> --user <用户代码.cpp> --correct <题解代码.cpp> --in-dir <题目文件夹>\IN --timeout 1
 ```
 
 使用生成器：
 
 ```powershell
-python diff_runner\diff_runner.py --name <题目名> --problem-md <题目.md> --user <用户代码.cpp> --correct <题解代码.cpp> --generator <generators_dir>\<题目名>_generator.py --seed 123 --timeout 10
+python diff_runner\diff_runner.py --name <题目名> --problem-md <题目.md> --user <用户代码.cpp> --correct <题解代码.cpp> --generator <generators_dir>\<题目名>_generator.py --seed 123 --timeout 1
 ```
 
 ### 5.6 router 模式的标准流程
@@ -375,9 +386,9 @@ def generate_cases(seed=None):
   "problem_md": "../UVA10364/UVA10364.md",
   "user": "../UVA10364/UVA10364.cpp",
   "correct": "../UVA10364/UVA10364_correct.cpp",
-  "generator": "generators/UVA10364_generator.py",
+  "generator": "sample_generator.py",
   "out_dir": "../evaluation_records/UVA10364",
-  "timeout": 10,
+  "timeout": 1,
   "compiler": "g++",
   "std": "c++17"
 }
@@ -399,8 +410,13 @@ python diff_runner\diff_runner.py --config diff_runner\sample_config.json
 | `problem_md` | `--problem-md` | 题目 Markdown |
 | `user` | `--user` | 用户代码 |
 | `correct` | `--correct` | 题解代码 |
+| `cases` | `--cases` | 测试用例 JSON |
 | `in_dir` | `--in-dir` | `.in` 文件夹 |
-| `generator` | `--generator` | 数据生成器 |
+| `generator` | `--generator` | 旧 Python 数据生成器 |
+| `generator_exe` | `--generator-exe` | 外部数据生成入口 |
+| `generator_params` | `--generator-params` | router 的 spec 路径 |
+| `dataset` | `--dataset` | 数据集名 |
+| `cases_out` | `--cases-out` | `cases.json` 输出路径 |
 | `out_dir` | `--out-dir` | 评测记录输出目录 |
 | `timeout` | `--timeout` | 超时秒数 |
 | `compiler` | `--compiler` | C++ 编译器 |
@@ -411,7 +427,8 @@ python diff_runner\diff_runner.py --config diff_runner\sample_config.json
 
 注意：
 
-- `in_dir`、`generator` 也必须在配置中二选一。
+- `cases` / `in_dir` / `generator` / `generator_exe` 在配置中最多填一个。
+- `--tle-policy`、`--no-cases-json` 当前只从命令行读取。
 - 命令行参数优先于配置文件。
 
 ## 八、评测记录与目录写入行为
@@ -426,16 +443,12 @@ python diff_runner\diff_runner.py --config diff_runner\sample_config.json
 
 则记录写入指定目录。
 
-如果没有指定 `--out-dir`，默认输出目录就是：
-
-```text
-evaluation_records\<题目名>\
-```
+如果没有指定 `--out-dir`，有工作区配置时默认输出目录为 `<records_dir>\<题目名>\`；无工作区配置时为 `evaluation_records\<题目名>\`。
 
 记录写入：
 
 ```text
-evaluation_records\<题目名>\<题目名>_diff_<时间戳>_submission_<次数>.md
+<records_dir>\<题目名>\<题目名>_diff_<时间戳>_submission_<次数>.md
 ```
 
 提交次数规则：
@@ -459,9 +472,10 @@ evaluation_records\<题目名>\<题目名>_diff_<时间戳>_submission_<次数>.
 
 | 内容 | 目录 | 谁来写 | 是否自动 |
 |---|---|---|---|
-| 测试数据 `cases.json` | `test_data\<题目名>\cases.json` | 对拍器 | `--in-dir` 或 `--generator` 时自动写 |
-| 评测记录 | `evaluation_records\<题目名>\` | 对拍器 | 默认自动写；可用 `--out-dir` 覆盖 |
-| 讨论、Debug、优化记录 | `discussion_records\<题目名>\` | Agent 手动整理 | 对拍器不会写 |
+| 测试数据 `cases.json` | `<data_dir>\<题号>\cases.json` | 对拍器 | 旧流程 `--in-dir` / `--generator` 时自动写；router 不写 |
+| 最终 `.in` | `<data_dir>\<题号>\*.in` | router | router 模式自动写 |
+| 评测记录 | `<records_dir>\<题号>\` | 对拍器 | 默认自动写；可用 `--out-dir` 覆盖 |
+| 讨论、Debug、优化记录 | `<discussion_dir>\<题号>\` | Agent 手动整理 | 对拍器不会写 |
 
 注意：
 
@@ -526,6 +540,15 @@ python generator\router.py --spec <题目目录>\<题号>.generator.json `
 因此端到端跑 `diff_runner` 时，只能靠 `[data-source]`、AC/非 AC 与评测记录里的 manifest 路径来判断，
 **不要因为「没看到 `[verify]`」就判失败**。让这两行透传进 CLI 与记录是另一张工单（T-050）。
 
+### 8.4 TLE 熔断
+
+默认 `--tle-policy stop`：
+
+- 题解 TLE / 参考 RE：立即熔断，剩余用例不再运行；
+- 用户程序 TLE：累计 5 组后熔断，剩余用例不再运行；
+- 评测记录会写入熔断原因、已执行 / 未执行用例数；
+- `--tle-policy continue` 恢复为跑完全部用例。
+
 ## 九、工作区配置（v2，推荐）
 
 现在优先使用工作区配置，不再把题目和产物都放在工具目录。
@@ -534,7 +557,7 @@ python generator\router.py --spec <题目目录>\<题号>.generator.json `
 2. 配置字段：
    - `problems_dirs`：题目目录数组，按顺序查找第一个存在的 `<题号>/`；
    - `generators_dir`：生成器目录；
-   - `data_dir`：`cases.json` 输出目录；
+   - `data_dir`：测试数据目录；旧流程写 `cases.json`，router 模式写 `*.in`；
    - `records_dir`：评测记录输出目录；
    - `discussion_dir`：讨论整理目录；
    - `timeout`、`compiler`、`std`：默认编译/运行参数。
@@ -552,12 +575,13 @@ python <工具目录>\diff_runner\diff_runner.py `
    - 题面：`<problems_dirs 命中的题目目录>/<题号>.md`（必填；缺失时直接返回退出码 `3`）
    - 用户代码：`<题号>.cpp`
    - 题解：`<题号>_correct.cpp`，找不到回退 `<题号>_solution.cpp`
-   - 数据：优先 `<题号>/IN/*.in`；否则 `<generators_dir>/<题号>_generator.py`
+   - 数据：显式 CLI > `<题号>/IN/*.in` > 默认 router > `<题号>_generator.exe` > `<generators_dir>` 或题目目录下的 `<题号>_generator.py`
 5. 产物：
-   - `<data_dir>/<题号>/cases.json`
-   - `<records_dir>/<题号>/<题号>_diff_<时间戳>_submission_<次数>.md`
+   - 旧流程：`<data_dir>/<题号>/cases.json`
+   - router 模式：`<data_dir>/<题号>/*.in`、`<records_dir>/<题号>/<题号>_generation_manifest_<时间戳>.json`
+   - 评测记录：`<records_dir>/<题号>/<题号>_diff_<时间戳>_submission_<次数>.md`
 6. 新增可选参数：
-   - `--dataset <名称>`：把测试数据和记录放进 `<题号>/<名称>/` 子目录；
+   - `--dataset <名称>`：把测试数据和记录放进 `<题号>/<名称>/` 子目录（当前 router 模式的 `*.in` 与 manifest 路径不应用该子目录）；
    - `--cases-out <路径>`：显式指定 `cases.json` 输出路径，优先级高于 `--dataset`。
 7. 旧命令（显式传 `--problem-md/--user/--correct/--in-dir/--generator`）仍然兼容。
 8. 缺文件与参数错误的返回约定：
