@@ -30,6 +30,12 @@ class DiagnosticError(RouterError):
 class ProblemSpec:
     path: Path
     raw: dict[str, Any]
+    # 分支条件只看 schema_version，不看 generation 是否为空：
+    #   v2 冻结，generation 由文件提供，generator_excluded 恒为空元组；
+    #   v3 的 generation 由 generation_planner 在内存中生成；
+    #   generator_excluded 是题目显式排除的生成器（默认全量，缺省不排除）。
+    schema_version: int
+    generator_excluded: tuple[str, ...]
     problem_id: str
     kind: str
     constraints: dict[str, Any]

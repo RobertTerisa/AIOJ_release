@@ -9,7 +9,7 @@
 
 二.项目架构
  - diff_runner:对拍器本体，内部的 README.md 提供了单独使用此对拍器的相关注意事项，AGENT_USAGE.md 是面向 agent 的对拍器使用指南。对拍器已拆分为多个模块（diff_runner.py、config.py、data_class.py、data_generation.py、readmd.py）。
- - generator:数据生成路由层，包含 router.py、cutter、校验、发布和 C++ 生成器。题目级 `<题号>.generator.json` 与 `<题号>.cutter.py` 放在题目目录；C++ 生成器源码/编译产物在工具仓库 `generator/` 下；旧 Python 生成器放在工作区配置的 `generators_dir` 下。工具仓库本身不放题号文件；唯一例外是 `week_log/` 文件夹，用于存放每周任务所需的题目材料（含二进制产物）。
+ - generator:数据生成路由层，包含 router.py、v3 生成计划器 generation_planner.py、cutter、校验、发布和 C++ 生成器。题目级 `<题号>.generator.json` 与 `<题号>.cutter.py` 放在题目目录；C++ 生成器源码/编译产物在工具仓库 `generator/` 下；旧 Python 生成器放在工作区配置的 `generators_dir` 下。工具仓库本身不放题号文件；唯一例外是 `week_log/` 文件夹，用于存放每周任务所需的题目材料（含二进制产物）。
  - discussion_records:用于存放人机交互记录
  - evaluation_records:用于存放对拍记录
  - test_data:用于存放生成器生成的对拍数据
@@ -160,23 +160,27 @@ python <工具目录>\diff_runner\diff_runner.py --name <题号>
   
 ### 三.6 新工作流：路由生成 `.in` → cutter 排版 → 对拍器消费
 
-除了「`IN` 目录」和「旧 Python 生成器」，现在多了一条默认路径：由工具自带的**路由器**读题目的 `<题号>.generator.json`，调用 C++ 生成器产出数据，再由每题自己的 `<题号>.cutter.py` 排版成最终 `.in`。
+除了「`IN` 目录」和「旧 Python 生成器」，现在多了一条默认路径：由工具自带的**路由器**读题目的 `<题号>.generator.json`；v3 下先由 `generator/generation_planner.py` 在内存中决定生成计划，再调用 C++ 生成器产出数据，最后由每题自己的 `<题号>.cutter.py` 排版成最终 `.in`。
 
 需要的文件（都放在题目目录 `<problems_dirs 之一>/<题号>/` 下）：
 
 | 文件 | 作用 |
 |---|---|
-| `<题号>.generator.json` | 声明约束（`constraints`）、输入格式（`input_format`）、生成计划（`generation`）、样例回放数据（`samples`） |
+| `<题号>.generator.json` | 声明约束（`constraints`）、输入格式（`input_format`）、样例回放数据（`samples`）；v3 的 `generation` 固定为 `{}`，实际生成计划由 `generator/generation_planner.py` 决定 |
 | `<题号>.cutter.py` | 每题一个 `cut(problem, job, text) -> str`，决定 token 顺序、换行、`T`、下标偏移 |
 | `generator/bin/<题型>/<生成器>.exe` | C++ 数据生成器（由负责人实现、编译、注册，Agent 不写） |
 
 流程：
 
 ```text
-<题号>.generator.json ──┐
-                        ├─> router.py ─> 临时 .in ─> <题号>.cutter.py ─> 最终 .in
-C++ 生成器（bin/…）──────┘                                   │
-                                                             ▼
+<题号>.generator.json（v3 generation={}）──┐
+generation_planner.py（v3 内存计划）───────┤
+C++ 生成器（bin/…）────────────────────────┴─> router.py ─> 临时 .in
+                                                              │
+                                                              ▼
+                                        <题号>.cutter.py ─> 最终 .in
+                                                              │
+                                                              ▼
                                         diff_runner ─> 编译/运行/比对 ─> 评测记录
 ```
 

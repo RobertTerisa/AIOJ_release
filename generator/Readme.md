@@ -5,7 +5,8 @@
 一句话概括：
 
 ```text
-<题号>.generator.json（约束/格式/计划/样例）
+<题号>.generator.json（约束/格式/样例；v3 generation 为 {}）
+        +  generation_planner.py（v3 在内存中决定生成计划）
         +  C++ 生成器（只追加数据值）
         +  <题号>.cutter.py（把数据流排版成题目要求的输入格式）
         ↓  router.py 调度
@@ -21,6 +22,7 @@ test_data/<题号>/*.in  ──>  diff_runner 对拍
         │
         ▼
 路由层（router.py）
+   ├─ v3：调用 generation_planner.py 决定 generator / repeat / scale / bind
    ├─ 绑定 T / n / m / 数组长度 / 变异数量
    ├─ 按 input_format 顺序把控制 token 写入 .in
    ├─ 循环调用 C++ 生成器，把 content 追加进同一个 .in
@@ -37,7 +39,8 @@ diff_runner：编译题目代码 → 读 .in → 逐组对拍 → 写评测记�
 
 | 层 | 负责 | 不负责 |
 |---|---|---|
-| `<题号>.generator.json` | 约束、输入格式声明、生成计划、样例 | 执行逻辑 |
+| `<题号>.generator.json` | 约束、输入格式声明、样例；v3 的 `generation` 固定为 `{}` | 执行逻辑 |
+| `generation_planner.py`（v3） | 根据 `registry - generator_excluded` 决定普通配额、scale、bind 与极端 profile | 不执行 C++、不写 `.in` |
 | 路由层（Python） | 绑定变量、写控制 token、调度生成器、调 cutter、校验、发布 | 不决定数据值 |
 | C++ 生成器 | 把数据值追加到 `.in` | 不写控制变量、不排版、不写 JSON |
 | `<题号>.cutter.py` | 按 `input_format` 把数据流排版成最终输入 | 不决定数据语义（n/m/长度/边集） |
@@ -55,6 +58,7 @@ AIOJ_release/
 ├── generator/
 │   ├── Readme.md          # 本文
 │   ├── router.py          # CLI 入口 + 编排
+│   ├── generation_planner.py  # v3 生成计划：默认全量 + generator_excluded
 │   ├── models.py          # 数据模型与异常
 │   ├── expr.py            # 安全表达式求值
 │   ├── bind.py            # 变量约束与绑定
@@ -91,7 +95,7 @@ generator/bin/
 └── string/     # 预留
 ```
 
-> 上表是**当前实际结构**（2026-12-06 核对）。以下为**规划但尚未创建**，不要当成现状：
+> 上表是**当前实际结构**（2026-12-10 核对）。以下为**规划但尚未创建**，不要当成现状：
 >
 > - `generator/cpp/<其它模式>/`：图论、字符串生成器源码尚未落地；
 > - `generator/tests/`：单元测试 / 端到端测试目录尚未创建；
@@ -155,13 +159,16 @@ python <工具目录>/generator/router.py `
 
 ---
 
-## 4. `<题号>.generator.json`（v2）
+## 4. `<题号>.generator.json`（v2 / v3）
 
-### 4.1 完整示例（序列题）
+> v3 是当前推荐写法；v2 只保留给旧题目，行为冻结。  
+> 分支条件只看 `schema_version`，不能用 `generation` 是否为空来判断版本。
+
+### 4.1 完整示例（v3 · 序列题）
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "problem_id": "P1234",
   "kind": "sequence",
   "meta": {
@@ -171,16 +178,23 @@ python <工具目录>/generator/router.py `
     "confirmed_by_human": true
   },
   "constraints": {
-    "variables": { "n": { "min": 1, "max": 100000 } },
+    "variables": {
+      "n": { "min": 1, "max": 100000 }
+    },
     "arrays": [
       { "name": "A", "length": "n", "min": 1, "max": 1000000000 }
-    ]
+    ],
+    "relations": []
   },
   "input_format": {
     "summary": "第一行 T；每组第一行 n；随后一行 n 个整数",
     "line_sensitive": false,
     "encoding": "utf-8",
-    "case_count": { "emit": "explicit", "name": "T" },
+    "case_count": {
+      "emit": "explicit",
+      "name": "T",
+      "range": { "min": 1, "max": 5 }
+    },
     "case": {
       "items": [
         { "emit": "scalar", "name": "n", "source": "control" },
@@ -188,14 +202,8 @@ python <工具目录>/generator/router.py `
       ]
     }
   },
-  "generation": {
-    "multi_case": { "T": { "min": 1, "max": 5 } },
-    "cases": [
-      { "generator": "seq_random_small", "repeat": 5, "scale": "small" },
-      { "generator": "seq_random_small", "repeat": 2, "scale": "max",
-        "bind": { "n": 100000 } }
-    ]
-  },
+  "generation": {},
+  "generator_excluded": [],
   "cutter": {
     "path": "P1234.cutter.py",
     "entry": "cut",
@@ -226,22 +234,37 @@ python <工具目录>/generator/router.py `
 }
 ```
 
+需要显式排除生成器时：
+
+```json
+"generator_excluded": [
+  {
+    "generator": "seq_all_equal",
+    "reason": "题目要求 A 中元素互不相同",
+    "reason_code": "impossible_by_semantics",
+    "evidence": { "file": "P1234.md", "quote": "保证 A 中元素互不相同" }
+  }
+]
+```
+
 ### 4.2 顶层字段
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
-| `schema_version` | 是 | 固定 `2`；`1` 会报错并提示迁移 |
+| `schema_version` | 是 | `2` 或 `3`；v1 已废弃 |
 | `problem_id` | 是 | 题号 |
-| `kind` | 是 | `sequence` / `graph` / `string`（**当前只有 `sequence` 有可用生成器**） |
+| `kind` | 是 | `sequence` / `graph` / `string`（当前只有 `sequence` 有可用生成器） |
 | `meta.constraints_source` | 是 | 约束来源（通常是 `<题号>.md`） |
 | `meta.confirmed_by_human` | 是 | 人是否已确认格式与约束 |
 | `constraints` | 是 | 数据语义与校验规则 |
 | `input_format` | 是 | 严格输入格式声明 |
-| `generation` | 是 | 生成计划 |
+| `generation` | 是 | v3 必须严格等于 `{}`；v2 为测试计划 |
+| `generator_excluded` | 否 | **仅 v3**。显式排除清单；缺省或 `[]` 表示默认使用 registry 中该 kind 的全部生成器 |
 | `cutter` | 是 | 每题切割脚本 |
 | `samples` | 是 | 样例回放数据 |
 
-> 未列出的字段会被 `load_spec()` 拒绝（不静默忽略）。
+> 未列出的字段会被 `load_spec()` 拒绝（不静默忽略）。  
+> v2 顶层不接受 `generator_excluded`，会按未知字段拒绝。
 
 ### 4.3 `constraints`（序列）
 
@@ -250,7 +273,8 @@ python <工具目录>/generator/router.py `
   "variables": { "n": { "min": 1, "max": 100000 } },
   "arrays": [
     { "name": "A", "length": "n", "min": 1, "max": 1000000000 }
-  ]
+  ],
+  "relations": []
 }
 ```
 
@@ -260,6 +284,7 @@ python <工具目录>/generator/router.py `
 | `arrays[].name` | 数组名（仅用于 job 的 `content` 切片） |
 | `arrays[].length` | 长度，整数或表达式（通常是某个变量） |
 | `arrays[].min` / `max` | 元素取值范围，整数或表达式 |
+| `relations[]` | 可选。变量关系，条目为 `{"left","op","right"}`，`op` 支持 `<=` / `<` / `>=` / `>` |
 
 ### 4.4 `input_format`
 
@@ -269,33 +294,28 @@ python <工具目录>/generator/router.py `
 | `line_sensitive` | bool | 只有 `getline`、含空格字符串之类的题才为 `true` |
 | `encoding` | `utf-8` | 固定 |
 | `case_count.emit` | `explicit` / `none` | 是否输出 `T` |
+| `case_count.range` | `{min,max}` | v3 且 `emit=explicit` 时必填；planner 从这里取 `T` 范围，禁止硬编码 |
 | `case.items[].emit` | `scalar` / `array` / `graph` / `string` | 输出单元 |
 | `case.items[].source` | `control` / `content` | 来自 job 的控制变量，还是来自数据流 |
 
 `emit = graph` 时还可带 `form`（`edge_list` / `adjacency_list`）、`k_mode`、`self_loop`、`neighbor_order`；`graph` 的语义字段只在 `constraints.graph` 出现一次。
 
-### 4.5 `generation`
+### 4.5 `generation` / `generator_excluded`
+
+v3：
 
 | 字段 | 说明 |
 |---|---|
-| `multi_case.T` | 每个测试点的组数范围，支持 `min` / `max` 或整数 |
-| `cases[]` | 一个测试点一条规则；**可省略**（启用 `coverage` 时可只写 `coverage`）。同一生成器允许写多条，一条都不会被删 |
-| `cases[].generator` | **注册表里的生成器 id**（不含 `.exe`） |
-| `cases[].repeat` | 该规则重复生成几个测试点 |
-| `cases[].scale` | `min` / `max` / `small` / `medium` / `random` |
-| `cases[].bind` | 覆盖某个变量的取值或范围（如 `"base_m": "n-1"`） |
-| `cases[].mutation` | 图论变异（`duplicate` / `self_loop`），序列题不用 |
-| `cases[].name` | 用例用途标签（如 `max-scale`）。只做标记：不进 `test_point_id`、不进 `.in` 文件名、不进 `derive_seed()`、不参与唯一性统计；缺省为空串，写进 manifest 的 `files[].name` |
-| `coverage` | **可选**。开启后「跑什么」从白名单（`cases[]`）改为「默认全跑 + 否决清单」：候选 = 注册表中 `kind` 相符且 exe 存在的生成器，逐条 include，再按 `exclude[]` 剔除；未出现在 `cases[]` 的候选按 `default_plan` 补规则。不写 `coverage` 时保持旧白名单行为，并打印 `[coverage][legacy] 白名单模式，不保证全覆盖` |
-| `coverage.target_groups` | 目标 `.in` 份数。`default_plan.repeat = "auto"` 时**必填**（普通/图论 50，搜索/DFS/BFS/回溯 20）；缺失直接 `[router error] code=invalid-coverage` 退 2，不设缺省值 |
-| `coverage.default_plan` | 未出现在 `cases[]` 的候选使用的计划，缺省 `{"scale": "random", "repeat": "auto"}` |
-| `coverage.default_plan.scale` | 取值同 `cases[].scale` |
-| `coverage.default_plan.repeat` | 正整数或 `"auto"`。`"auto"` 只补差额、均分、余数给前几名，组数不超 `target_groups`（人工条目已凑满时每个候选仍跑 1 次，故可能略超） |
-| `coverage.exclude[]` | 否决清单，缺省为空 = 候选全集全部运行 |
-| `coverage.exclude[].generator` | 必须是已注册 id：未注册报 `code=unsupported-generator` 退 2；同一 id 重复条目报 `code=invalid-coverage` |
-| `coverage.exclude[].reason` | 必填，非空字符串。每次「减法」都必须给理由，进日志与 manifest |
-| `coverage.exclude[].reason_code` | 可选，只用于分类：`impossible_by_semantics` / `not_applicable` / `redundant` / `other` |
-| `coverage.exclude[].evidence` | 可选 `{file, quote}`。给了 `quote` 就在 `file`（默认 `<题号>.md`）里做子串匹配，**匹配不到只提示、不报错** |
+| `generation` | 必须是 `{}`；实际计划由 `generator/generation_planner.py` 在内存中生成，不写回文件 |
+| `generator_excluded[]` | 可选。`{"generator","reason","reason_code?","evidence?"}`；每条必须有非空 `reason`；generator 必须已注册且 kind 一致 |
+| 默认候选 | `registry 中该 kind 的全部生成器 - generator_excluded`，再过滤掉 planner 无法规划的项 |
+| 数量规则 | 生成器被排除时其普通配额直接扣减，不转移；极端 profile 没有 capable 生成器就 drop；总数不固定 |
+
+v2 兼容（冻结）：
+
+- `generation.multi_case.T`、`generation.cases[]`、`generation.coverage` 仍按旧逻辑读取；
+- v2 不允许 `generator_excluded`；
+- v3 不允许 `generation.cases` / `coverage` / `multi_case` 或任何层级的 `bind`。
 
 ### 4.6 `samples[]`（样例回放）
 
@@ -308,7 +328,7 @@ python <工具目录>/generator/router.py `
 | `input` | 题面样例输入原文（cutter 输出必须与之一致） |
 | `confirmed` | 必须为 `true`；缺失或为 `false` 时路由直接报错 |
 
----
+`samples[]` 是 cutter 格式回放的 SoT，不是 `.in` 来源；不进入 `generation`、不计入样例数量、不参与 `bind`。
 
 ## 5. C++ 生成器参数规格 ★
 
@@ -317,7 +337,7 @@ python <工具目录>/generator/router.py `
 - **每个数据模式一个独立可执行文件**，不用 `--pattern` 之类的开关切换模式；
 - 可执行文件放在 `generator/bin/<kind>/<生成器文件名>.exe`；
 - 注册表 `GENERATORS` 里写 `Gen(id, kind, exe)`，`exe` 是文件名（含 `.exe`）；
-- `<题号>.generator.json` 的 `generation.cases[].generator` 写 **id**（不含 `.exe`）；
+- v2：`<题号>.generator.json` 的 `generation.cases[].generator` 写 **id**（不含 `.exe`）；v3：生成器由 `generation_planner.py` 决定，不能写进 `generator.json`；
 - 公共参数：`--seed`、`--out`、`--append`；
 - **只追加 content 值**：不写 `T`、不写 `n`/`m`、不写 JSON、不写控制头；
 - 输出 UTF-8、空白分隔、**行末 `\n`（LF，不使用 CRLF）**；
@@ -407,7 +427,10 @@ a.in 内容（示意）：
 - [ ] 不使用 `time()` / `random_device()` / 环境变量等外部随机；
 - [ ] 参数非法时返回非 `0`，并把原因写到 stderr；
 - [ ] 处理大值（`10^9`）与边界（长度 0 / 最小=最大）；
-- [ ] 编译产物放到 `generator/bin/<kind>/`，并在 `registry.py` 登记。
+- [ ] 编译产物放到 `generator/bin/<kind>/`，并在 `registry.py` 登记；
+- [ ] v3：在 `generation_planner.py` 的 `_NORMAL_BASE` 加基础配额；
+- [ ] v3：在 `_BUCKET_ORDER` 加 bucket；如果是新 kind，还要补该 kind 的 planner 策略与极端 profile；
+- [ ] v3：用真实 spec 跑一次，确认不出现 `generation-plan-unsupported-generator`。
 
 ### 5.5 注册新生成器
 
@@ -424,7 +447,37 @@ g++ -O2 -std=c++17 -Wall -Wextra -o generator/bin/sequence/seq_increasing.exe ge
 Gen("seq_increasing", "sequence", "seq_increasing.exe"),
 ```
 
-4. 用 `python generator/router.py --list-generators` 确认状态变成 `ready`（`missing` 表示 exe 还没编译或路径不对）。
+4. **v3 还必须登记到 `generator/generation_planner.py`**。只登记 registry 不够：
+
+- sequence 生成器：
+  - 在 `_NORMAL_BASE` 里加基础配额，例如 `"seq_xxx": 5`；
+  - 在 `_BUCKET_ORDER` 里加 bucket 列表，例如 `"seq_xxx": ("small", "medium")`；
+  - 如果它要参与极端 profile，还要把它加进对应 `_EXTREME_PROFILES` 的 preference 列表。
+- graph / string 生成器：
+  - 当前 `plan_generation()` 只支持 `sequence`；必须补该 kind 的分支、bind 策略、普通配额和极端 profile；
+  - 在补完之前，v3 会直接报 `generation-plan-unsupported-kind`，不是 `ready` 就能用。
+
+关键约束：
+
+```text
+registry 中该 kind 的全部生成器 - generator_excluded
+必须都能在 generation_planner.py 里找到策略；
+否则 v3 报 generation-plan-unsupported-generator。
+```
+
+`generator_excluded` 是**单个题目的排除清单**，不是“注册时跳过 planner”的替代品。如果某个生成器已注册但 planner 没有策略，只能：
+
+1. 补 planner 策略；或
+2. 在具体题目的 `generator_excluded` 中显式排除它；或
+3. 从 `registry.py` 撤销注册。
+
+5. 用 `python generator/router.py --list-generators` 确认状态变成 `ready`（`missing` 表示 exe 还没编译或路径不对）。
+
+6. 用一个 v3 spec 跑 router，确认：
+
+- 不出现 `generation-plan-unsupported-generator`；
+- 生成的文件里能看到该生成器，或按 `generator_excluded` 被明确排除；
+- `[plan][drop]` 只来自预期的极端 profile。
 
 ### 5.6 `cpp/common.h` 提供什么
 
@@ -764,7 +817,7 @@ python generator/router.py --spec <题号>.generator.json --output-dir <目录> 
 | `[数据生成失败]` + `entry:` / `exit_code:` + `--- router output (tail) ---` | 生成入口失败。tail 是 stdout 与 stderr **合并**后的首尾片段，首部最多 500 字符、总长最多 2000 字符，不是完整输出 | 按尾部信息修 spec / cutter / 生成器；此时不会编译用户程序；要完整日志请直接跑 router |
 | `[router error] ...` | 路由内部错误（spec 非法、生成器未注册或未编译、`--only` 无匹配、发布失败） | 按提示修 spec 或注册生成器 |
 | `[retry] ...` | 数据流级校验失败后的重试日志 | 多为生成器输出 token 数与 `content[].count` 不符 |
-| `[router error] code=unsupported-generator` | `--only` 或 `generation.cases[].generator` 写了没注册的 id（多个会聚合成一条） | 先在 `registry.py` 登记并编译，或改成已注册 id；`available=` 给出当前可用列表 |
+| `[router error] code=unsupported-generator` | `--only`、`generation.cases[].generator`、`coverage.exclude[].generator`、`generator_excluded[].generator` 或 planner 输出引用了没注册的 id（多个会聚合成一条） | 先在 `registry.py` 登记并编译，或改成已注册 id；`available=` 给出当前可用列表 |
 | `[router error] code=generator-not-built` | 已注册但 exe 没编译 / 放错位置（预检在建目录、样例回放之前） | 按 `expected=` 编译到 `generator/bin/<kind>/`，或检查 `--generator-root` |
 | 样例回放失败 | cutter 输出与 `samples[].input` 不一致 | 题面样例抄错、cutter 排版错，或 `line_sensitive` 设错 |
 | 样例未经确认 | `confirmed` 不是 `true` | 与人对齐后改 `true` |
@@ -787,11 +840,20 @@ python generator/router.py --spec <题号>.generator.json --output-dir <目录> 
 
 | code | 触发条件 | 附带字段 |
 |---|---|---|
-| `unsupported-generator` | `--only`、`generation.cases[].generator` 或 `coverage.exclude[].generator` 引用了未注册 id | `generator`、`available`、`hint` |
-| `invalid-coverage` | coverage 的语义错误**统一归这一个码**，具体位置由 `where` 区分：`target_groups` 非正整数、`repeat` 非正整数且非 `"auto"`、`repeat:"auto"` 但缺 `target_groups`、`cases` / `exclude` 不是数组、`exclude[].generator` 缺失或非字符串、`exclude[].generator` 重复、`reason` 为空、`reason_code` 不在枚举内、`evidence` 不是对象 | `where`、`expected`、`actual` |
+| `invalid-v3-generation` | v3 的 `generation` 不是对象、不是 `{}`，或 v3 文件任意层级出现 `bind` 键 | `where`、`expected`、`actual`、`unexpected`、`hint` |
+| `invalid-generator-excluded` | `generator_excluded` 不是数组；条目不是对象；generator 缺失/非字符串/重复/kind 不一致；`reason` 为空；`reason_code` 不在枚举内；`evidence` 不是对象 | `where`、`expected`、`actual` |
+| `invalid-expression` | `constraints.variables.*.min/max/expr`、`constraints.arrays[].length/min/max`、`input_format.case_count.range`、v2 `generation.cases[].bind` 的表达式语法非法 | `where`、`actual` |
+| `invalid-relation` | `constraints.relations` 不是数组；`left/right` 未声明；`op` 不支持；自反关系；关系图存在环 | `where`、`expected`、`actual` |
+| `generation-plan-invalid` | planner 输出结构非法（cases / repeat / scale / bind / multi_case）；`case_count.emit=explicit` 但缺 `case_count.range`；planner 使用了被 `generator_excluded` 排除的生成器 | `where`、`expected`、`actual`、`generator`、`unknown` |
+| `generation-plan-infeasible` | 严格关系在声明范围内无法偏移出可行固定值；该极端 profile 应被 drop | `variables` |
+| `generation-plan-no-generators` | `generator_excluded` 排除后没有可规划的生成器；或极端 profile 没有任何 capable 生成器可用 | `available`、`excluded`、`profile` |
+| `generation-plan-unsupported-generator` | registry 中存在 planner 尚未实现、且未被 `generator_excluded` 排除的生成器 | `generator`、`hint` |
+| `generation-plan-unsupported-kind` | v3 当前只支持 `sequence`，收到 `graph` / `string` | `kind`、`hint` |
+| `unsupported-generator` | `--only`、v2 `generation.cases[].generator`、`coverage.exclude[].generator`、`generator_excluded[].generator` 或 planner 输出引用了未注册 id | `generator`、`available`、`hint`（视入口） |
+| `invalid-coverage` | v2 coverage 的语义错误统一归这一个码，具体位置由 `where` 区分：`target_groups` 非正整数、`repeat` 非正整数且非 `"auto"`、`repeat:"auto"` 但缺 `target_groups`、`cases` / `exclude` 不是数组、`exclude[].generator` 缺失或非字符串、`exclude[].generator` 重复、`reason` 为空、`reason_code` 不在枚举内、`evidence` 不是对象 | `where`、`expected`、`actual` |
 | `generator-not-built` | 已注册但 `<generator-root>/<kind>/<exe>` 不存在（预检即失败，不会建目录） | `generator`、`expected`、`available`、`hint` |
 | `unknown-field` | spec 任意层出现白名单外字段 | `where`、`unknown`、`allowed` |
-| `unknown-bind-key` | `generation.cases[].bind` 覆盖了未声明的键（图题只允许 `base_m`，其余只允许 `constraints.variables` 里已声明的变量） | `where`、`unknown`、`allowed` |
+| `unknown-bind-key` | v2 `generation.cases[].bind` 或 planner 生成的 bind 覆盖了未声明的键（图题只允许 `base_m`，其余只允许 `constraints.variables` 里已声明的变量） | `where`、`unknown`、`allowed`（视入口） |
 | `invalid-schema` | 某层应为 JSON 对象却给了别的类型（如 `constraints` 写成数组、`bind` 写成数组） | `where`、`expected`、`actual` |
 
 说明：字段值里的换行会被压成空格，保证一条错误只占固定行数、不会伪造额外的 `[router error]` 行。
@@ -803,30 +865,50 @@ python generator/router.py --spec <题号>.generator.json --output-dir <目录> 
 **已实现**
 
 - 路由全链路：spec 校验 → 绑定 → 写控制 token → 调生成器 → cutter → 校验 → 样例回放 → 发布 → manifest；
-- 序列题型（`kind = sequence`）的绑定、校验、行级校验；
+- v2 行为冻结：`generation.cases` / `multi_case` / `coverage` 仍按旧逻辑读取；
+- v3 分支：`schema_version=3` 时 `generation` 必须为 `{}`；`bind` 只能由 router 生成，文件中任意层级出现 `bind` 都会报 `invalid-v3-generation`；
+- v3 自动规划（`generation_planner.py`）：
+  - 默认候选 = `registry` 中该 kind 的全部生成器 − `generator_excluded`；
+  - 普通配额按基础权重和范围 bucket 展开；生成器被排除时其配额直接扣减，不转移；
+  - 极端 profile 按语义能力矩阵匹配，没有 capable 生成器就 drop，不用随机生成器冒充 `seq_all_equal` / `seq_bimodal`；
+  - 严格关系（`<` / `>`）在固定值极端 profile 下做最小偏移，偏移后越界则 drop；
+- v3 `constraints.relations`：`left/right` 声明、op 白名单、自反/环校验，以及生成 bind 时的关系求解；
+- v3 多测 T：`input_format.case_count.range` 是唯一 SoT，planner 原样写入 `generation.multi_case.T`，不再硬编码；
+- v3 表达式校验：`constraints.variables.*`、`constraints.arrays[]`、`case_count.range`、v2 bind 统一在 `load_spec()` 做语法校验，非法报 `invalid-expression`；
+- v3 `generator_excluded`：可选排除清单，校验 generator 已注册、kind 一致、无重复、`reason` 非空、`reason_code` 枚举、`evidence` 形状；
+- v3 `samples[]`：cutter 格式回放 SoT，不生成 `.in`、不计入样例数量、不参与 bind；
 - 图论 / 字符串的绑定逻辑（`bind_graph` / `bind_string`）与**部分**校验已存在；完整校验仍缺，见下方已知限制；
 - `diff_runner` 粘合：`--generator-exe` 等 4 个新参数、数据来源优先级、不写 `cases.json`。
 
 **已知限制**
 
+- v3 planner 当前只支持 `sequence`；`kind=graph` / `kind=string` 会报 `generation-plan-unsupported-kind`，需要等 T-052 / T-053 补 kind 分支；
+- sequence planner 的 `_NORMAL_BASE` / `_BUCKET_ORDER` / `_EXTREME_PROFILES` 仍是硬编码表；新生成器必须同时登记 registry 和 planner，只登记 registry 会报 `generation-plan-unsupported-generator`；
+- `generator_excluded` 是方案1的“默认全量 + 显式排除”：漏写排除 = 默认启用。若题目语义与某个生成器不匹配，可能生成非法数据；必须靠 `reason` 与人工确认控制；
+- `generator_excluded[].evidence` 当前只校验形状（`file` / `quote` 字段），不做题面原文匹配；`coverage` 的 evidence 匹配是另一套逻辑；
+- `generator_excluded` 的 `reason_code` 允许 `redundant`，这属于减少覆盖的例外，建议只由负责人确认后使用；
 - `GENERATORS` 当前注册了 6 个序列生成器（`seq_random_small` / `seq_random_large` / `seq_increasing` / `seq_decreasing` / `seq_all_equal` / `seq_bimodal`）；仓库内不保存 exe（`*.exe` 被忽略），fresh clone 后需要自行编译才会是 `ready`，当前工作区已存在对应 exe；
 - 图论 / 字符串生成器未实现（`graph_chain`、`str_random` 等在注册表里是注释状态）；
+- **图论 / 字符串校验未完成（待 T-044）**：`validate.py` 中 `directed=true` 的重边判定仍用 `(min, max)` 而非 `(u, v)`；没有 `sum(deg) == 2m` 校验；邻接表 `k_mode` 只检查 `cnt < 0`，未完整校验 `k` 与该行内容；`vertex_base = 0` 的邻接表解析与"多余行"检查也尚未补齐；
 - `publish` 不清理上一轮的旧 `.in`；router 模式靠 manifest 隔离旧 `.in`（只加载本次 manifest 列出的文件），非 router 入口仍按目录扫描；
 - 重复数据**只告警不阻塞**：`[verify]` / `[warn]` 不改退出码、不写 manifest；这两行经对拍器运行时不可见（T-050）；
-- `coverage` 的候选集只由「注册表 + `<generator-root>/<kind>/<exe>` 是否存在」决定，注册表自描述（`tier` / `precondition` / `postcondition`）未实现；
 - 生成期失败（spec 非法、生成器失败、样例回放失败）不会写 manifest（`status=ready` 要等生成完成后才写），此时只能靠 `[router error]` 文本与退出码判断；
-- `replay_samples` 在临时目录创建之后执行，回放失败会留下 `.tmp_<run_seed>/`（带 `.router_tmp` 标记，并会打印保留路径）；
-- **图论 / 字符串校验未完成（待 T-044）**：`validate.py` 中 `directed=true` 的重边判定仍用 `(min, max)` 而非 `(u, v)`；没有 `sum(deg) == 2m` 校验；邻接表 `k_mode` 只检查 `cnt < 0`，未完整校验 `k` 与该行内容；`vertex_base = 0` 的邻接表解析与"多余行"检查也尚未补齐。图论 / 字符串生成器本身也还没实现，因此这条链路目前无法端到端跑通。
+- `replay_samples` 在临时目录创建之后执行，回放失败会留下 `.tmp_<run_seed>/`（带 `.router_tmp` 标记，并会打印保留路径）。
 
 ---
 
 ## 18. 扩展一个新生成器（步骤）
 
-1. 明确模式语义（随机 / 单调 / 极值 / 图形态……），确定它在 `generation.cases[].generator` 里的 id；
+1. 明确模式语义（随机 / 单调 / 极值 / 图形态……），确定它在 `generation_planner.py` 里的 generator id；
 2. 在 `generator/cpp/<kind>/` 下新建 `.cpp`，`#include "../common.h"`，只从 `Args::rest` 里解析自己的参数；
 3. 遵守 §5.1 的全部约定（只写 content、LF、确定性、退出码）；
 4. 编译到 `generator/bin/<kind>/<id>.exe`；
 5. 在 `registry.py` 的 `GENERATORS` 里登记（未编译时保持注释）；
-6. `python generator/router.py --list-generators` 确认 `ready`；
-7. 用一个真实题目跑 `diff_runner` 验证：`[data-source]`、`.in` 结构、样例回放、AC 结果；
-8. 补一条端到端测试；注意当前仓库尚未创建 `generator/tests/` 目录，可先按第 7 步手动端到端验证。
+6. **在 `generation_planner.py` 里登记策略**：
+   - sequence：`_NORMAL_BASE` + `_BUCKET_ORDER`，需要时加入 `_EXTREME_PROFILES` preference；
+   - graph / string：补该 kind 的 `plan_generation` 分支、bind 策略、普通配额和极端 profile；
+   - 如果跳过这一步，v3 会报 `generation-plan-unsupported-generator`（或非 sequence 时 `generation-plan-unsupported-kind`），即使 `--list-generators` 显示 `ready`；
+7. `python generator/router.py --list-generators` 确认 `ready`；
+8. 用一个真实 v3 题目跑 `diff_runner` 验证：`[data-source]`、`.in` 结构、样例回放、AC 结果；
+9. 明确检查 CLI 中没有 `generation-plan-unsupported-generator`；
+10. 补一条端到端测试；注意当前仓库尚未创建 `generator/tests/` 目录，可先按第 8 步手动端到端验证。

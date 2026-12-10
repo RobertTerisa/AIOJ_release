@@ -1,6 +1,6 @@
 # Diff Runner 开发日志（整理稿）
 
-> 整理日期：2026-10-11（最近维护：2026-12-06）
+> 整理日期：2026-10-11（最近维护：2026-12-10）
 > 整理来源：`develop_log.md`（原文见文末「历史归档」）  
 > 当前版本：v0.6（本地最新 commit `0a45c48`；v0.6 发布提交见 `ec34db2`）
 > 当前分支状态：`dev/owner`（本地截至 `0a45c48`，领先 `origin/dev/owner` 1 个提交）；`main` 为 `057f81c`，落后 `origin/main` 51 个提交
@@ -22,6 +22,7 @@
 | 多题目路径 | 按 `problems_dirs` 顺序查找首个存在的 `<题号>/` | 已实施 |
 | 题目文件 | `<题号>.md`、`<题号>.cpp`、`<题号>_correct.cpp`，找不到回退 `<题号>_solution.cpp` | 已实施 |
 | 序列生成器 | 已注册并可用：`seq_random_small` / `seq_random_large` / `seq_increasing` / `seq_decreasing` / `seq_all_equal` / `seq_bimodal` | 已实施（2026-12-06 核对） |
+| generator.json v3 | `schema_version=3`；`generation` 必须为 `{}`；`generator_excluded` 可选；生成计划由 `generator/generation_planner.py` 在内存中生成 | 已实施（2026-12-10 代码核对） |
 | 数据来源 | 显式 CLI > `<题号>/IN/*.in` > router（`generator/router.py` + `<题号>.generator.json`）> `<题号>_generator.exe` > `<generators_dir>/<题号>_generator.py` > `<题目目录>/<题号>_generator.py`；都没有则报错并说明缺什么 | 已实施（2026-12-06 核对） |
 | 测试数据落点 | 旧流程写 `<data_dir>/<题号>/cases.json`；router 模式只写 `<data_dir>/<题号>/*.in`（不写 `cases.json`） | 已实施（T-042 更新） |
 | 对拍器退出码 | `0` 全部 AC；`1` 一般错误（含 CLI 参数错误、编译/数据生成失败）；`2` 对拍完成但存在非 AC；`3` 对拍所需题目文件缺失 | 已实施（T-039） |
@@ -167,7 +168,7 @@ Agent 在输出任何对拍/测评结果时，必须明确声明：
 
 ## 2. 当前待办
 
-> 最后复核日期：2026-12-06
+> 最后复核日期：2026-12-10
 > 排序规则：先按状态（待确认 → 待实施），再按优先级（高 → 中 → 低）。  
 > 未明确完成、取消或被取代的待办不删除，只更新「最近复核」日期。
 
@@ -181,12 +182,14 @@ Agent 在输出任何对拍/测评结果时，必须明确声明：
 | T-038 | 编写数据校验器 | 部分实施 | 中 | RobertTerisa | RobertTerisa | 2026-10-26 | 2026-12-06 | 本次新增 | 负责人 2026-10-26 提出。校验生成器产出的 `.in` 是否符合 `<题号>.generator.json` 的规格（行数/长度/取值范围/T 组数），不符则判失败并终止评测，防止「生成器不照规格写、路由器无从发现」。与 T-014 相关：数据生成器后续由负责人手写补充，LLM 现写仅为过渡方案。2026-12-06 代码核对：已有 generator/validate.py 且被 router 调用，完整规格校验仍待补 |
 | T-044 | 补全图论校验语义 | 待实施 | 中 | RobertTerisa | RobertTerisa | 2026-10-30 | 2026-10-30 | 本次新增 | 负责人 2026-10-30 提出。包括：有向简单图重边判定改为 `(u, v)`；明确并实现 `sum(deg)` / 邻接表 `k` 校验；覆盖 `vertex_base = 0` 的邻接表解析；`validate_lines()` 检查多余行。与 T-043 的度数校验项相关，实施时合并 |
 | T-045 | 修正 line_sensitive=true 的字符串校验 | 待实施 | 中 | RobertTerisa | RobertTerisa | 2026-10-30 | 2026-10-30 | 本次新增 | 负责人 2026-10-30 提出。包括：`emit="string"` 不按 token 数校验，按整行内容校验；保留空行，不过滤；检查字符串实际长度；循环结束后检查多余行；`verify_content()` 的 lines 分支同步 |
+| T-052 | 支持字符串生成器 | 待实施 | 中 | RobertTerisa | RobertTerisa | 2026-12-10 | 2026-12-10 | 本次新增 | 负责人 2026-12-10 提出。范围：`generation_planner.py` 增加 `string` 分 kind 策略与配额/极端 profile；注册并实现字符串生成器；补齐 T-045 的 `line_sensitive=true` 字符串校验；`samples[]` 继续按格式回放 SoT 处理，不生成 `.in` |
 | T-006 | 实现 MLE / 参考 MLE 检测（使用WSL沙箱实现） | 待实施 | 低 | RobertTerisa | RobertTerisa | 2026-10-11 | 2026-10-12 | 20.6 / 21.4 | 后续复用 `AIOJ-META` 的 `ML` 字段 |
 | T-047 | 根据 yunhuier 的 week1 日志优化提示词 | 待实施 | 低 | RobertTerisa | RobertTerisa | 2026-10-31 | 2026-10-31 | 本次新增 | 负责人 2026-10-31 提出。参考材料位于 `week_log/yunhuier/week1/`（实际文件为 `week1_task.md`，无 week1 日志文件） |
 | T-048 | 统一 simple 图容量语义：`bind_graph` 的 `base_m` 分支补容量校验，或改写对应验收表述 | 待实施 | 低 | RobertTerisa | RobertTerisa | 2026-11-02 | 2026-12-06 | 本次新增 | 负责人 2026-11-02 提出。来源：阶段 1 落地 `generator/bind.py`。冲突点：19.18 要求「`bind_graph` 在 `simple` 且 `m > n(n-1)/2` 时报 `BindError`」，但 19.3 参考实现只在 `m` 的**下界**超容量时报错，`m` 上界超容量被静默裁剪到容量；且 `bind` 内写 `base_m` 时完全不校验容量。经代码核对：`n=5`、`simple=true`、`base_m="n*(n-1)"` 会不报错地产出 `m=20`（无向简单图容量为 10）。阶段 1 按参考实现原样落地，未擅自改行为。**2026-11-02 更新**：原 `generator_operation.md` 19.18 / 19.3 已随文档改写为 `generator/Readme.md` 而不再存在，本条锚点改为代码与测试（`generator/bind.py` 的 `bind_graph`；`generator/tests/` 当前不存在，测试锚点待补）。待定：在 `base_m` 分支补容量校验，或明确「超上界裁剪、下界不可行才报错」为最终语义 |
 | T-049 | 确认随机小和随机大生成逻辑被区分 | 待实施 | 低 | RobertTerisa | RobertTerisa | 2026-11-02 | 2026-11-02 | 本次新增 | 负责人 2026-11-02 提出 |
 | T-050 | `diff_runner` 在 router **成功**时透传 `[verify]` / `[warn]` 行，使唯一性信息进入 CLI 输出与评测记录 | 待实施 | 低 | RobertTerisa | RobertTerisa | 2026-11-17 | 2026-12-06 | 2026-12-06 工作区核对（原来源 agent_development_new.md 当前不存在） | 只透传以 `[verify]` / `[warn]` 开头的行；不改 `[data-source]` / `[gen]` 文案、不改退出码、不改 CLI 参数与输出格式。原因：`run_external_generator()` 只在入口返回码非 0 时拼接 stdout/stderr，成功时两条流被丢弃（2026-11-17 实测：端到端 AC 轮次的 CLI 输出与评测记录里 `[gen]` / `[verify]` / `[warn]` 均不出现），导致唯一性与 coverage 账本只在直接运行 `router.py` 时可见 |
 | T-051 | router 支持 `generation.coverage`：生成器默认全跑 + 否决清单，消灭「spec 漏写即静默消失」 | 部分实施 | 低 | 待指定 | 待指定 | 2026-11-17 | 2026-12-06 | 2026-12-06 工作区核对（原来源 agent_development_new.md 当前不存在） | 代码已落地、自测通过、待验收（执行人待负责人补填）。实现：`router.py` 的 `expand_coverage()` / `_report_coverage()` / `_verify_evidence()` / `_check_plan()` / `_expect_list()` / `_dup_groups()`，以及 `generation.cases[]` 变可选、`cases[].name` 用例标签、manifest 新增可选字段 `files[].name` 与顶层 `coverage`；coverage 语义错误统一 `code=invalid-coverage`，`exclude[].generator` 未注册复用 `unsupported-generator`；`repeat:"auto"` 必须显式声明 `target_groups`（普通/图论 50，搜索类 20）。唯一性（`[verify]` / `[warn]`）与 `ordinal` 进种子属于 T-051 同期落地的 §2 任务 A，见 `generator/Readme.md` §12。实施顺序 B → A → C |
+| T-053 | 支持图论生成器 | 待实施 | 低 | RobertTerisa | RobertTerisa | 2026-12-10 | 2026-12-10 | 本次新增 | 负责人 2026-12-10 提出。范围：`generation_planner.py` 增加 `graph` 分 kind 策略与配额/极端 profile；注册并实现图论生成器（链、菊花、网格、不连通、重边/自环等）；补齐 T-044 图论校验语义；`generator_excluded` 需显式排除与题面 directed/weighted/simple/connected/self_loops 不匹配的生成器 |
 
 ---
 
@@ -416,6 +419,17 @@ Agent 在输出任何对拍/测评结果时，必须明确声明：
 - T-038：待实施 → 部分实施。已有 `generator/validate.py`，router 调用 `validate_in()` / `verify_content()`；完整规格校验仍待补。
 - 文档同步：统一 Time Limit 说法为 1s；同步 6 个序列生成器注册状态；移除根 `Readme.md` 中图论支持勾选；按当前代码修补数据来源、router、`cases.json`、TLE 熔断、工作区路径等表述。
 - 待确认：`agent_development_new.md` 当前不存在；`generator/tests/test_bind.py` 与 `generator/tests/test_e2e.py` 引用的目录尚未创建。
+
+### 4.14 待办处理记录（2026-12-10）
+
+- T-052：新增。负责人要求把「字符串生成器支持」记入待办，优先级中，发起人与执行人均为 RobertTerisa。范围见 §2 表格。
+- T-053：新增。负责人要求把「图论生成器支持」记入待办，优先级低，发起人与执行人均为 RobertTerisa。范围见 §2 表格。
+- 文档同步：`generator/Readme.md` §4 的 v2 模板已替换为 v3 序列模板；本日志 §0 增加 `generator.json v3` 现行规格行。
+- 文档补齐：`generator/Readme.md` §5.4 / §5.5 / §17 / §18 增加 v3 生成器注册的 planner 登记步骤；只登记 `registry.py` 会报 `generation-plan-unsupported-generator`。
+- 文档补齐：`generator/Readme.md` 的当前结构树、职责描述与 §16.1 错误码表补入 `generation_planner.py`、全部 15 个 `DiagnosticError` code 及 `generator_excluded[].generator` 未注册的 `unsupported-generator` 触发条件；`Readme.md` 与 `AGENTS.md` 的 generator 职责描述同步。
+- 文档补齐：`generator/Readme.md` §17 重写「已实现 / 已知限制」，补入 v3 自动规划、`generator_excluded`、`constraints.relations`、`case_count.range`、v3 表达式校验、samples 格式 SoT，以及 graph/string 仍待 T-052/T-053/T-044。
+- 文档补齐：根 `Readme.md` §三.6 的新工作流表格与流程图改为 v3：`generation` 固定 `{}`，实际计划由 `generator/generation_planner.py` 生成；generator 架构描述已含 planner。
+
 
 ## 5. 历史归档
 
