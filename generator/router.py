@@ -6,6 +6,7 @@ import random
 import secrets
 import shutil
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -13,6 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bind import bind_case, choose, content_specs, derive_seed, eval_int, norm_range
 from cutter import call_cutter
 from executor import build_args, generator_path, run_generator
+from expr import names_in
+from generation_planner import plan_generation
 from registry import available_generator_ids, list_generators
 from job import read_in_text, write_control_tokens
 from models import (DiagnosticError, FatalError, GroupRecord, ProblemSpec,
@@ -26,19 +29,25 @@ MAX_ATTEMPTS = 3
 # 避免误删用户自己放在 <output_dir> 下的 .tmp_* 目录。
 ROUTER_TMP_MARKER = ".router_tmp"
 
-_TOP_KEYS = {"schema_version", "problem_id", "kind", "meta",
-             "constraints", "input_format", "generation", "cutter", "samples"}
+# v2 冻结：顶层不接受 generator_excluded（会按未知字段拒绝）；
+# v3 才允许出现。分支条件只看 schema_version，不看 generation 是否为空。
+_V2_TOP_KEYS = {"schema_version", "problem_id", "kind", "meta",
+                "constraints", "input_format", "generation", "cutter", "samples"}
+_V3_TOP_KEYS = _V2_TOP_KEYS | {"generator_excluded"}
 _META_KEYS = {"source", "time_limit_ms", "constraints_source",
               "confirmed_by_human"}
-_CONSTRAINTS_KEYS = {"variables", "arrays", "strings", "graph"}
+_CONSTRAINTS_KEYS = {"variables", "arrays", "strings", "graph", "relations"}
 _GRAPH_KEYS = {"n", "m", "directed", "weighted", "simple", "self_loops",
                "connected", "vertex_base", "weight"}
 _VARIABLE_KEYS = {"min", "max", "expr"}
 _ARRAY_KEYS = {"name", "length", "min", "max"}
+# relations 条目的形状；op 归一化成 a op b 的有向边，>= / > 由校验时翻转。
+_RELATION_KEYS = {"left", "op", "right"}
+_RELATION_OPS = {"<=", "<", ">=", ">"}
 _STRINGS_KEYS = {"count", "length", "lengths", "alphabet"}
 _INPUT_FORMAT_KEYS = {"summary", "line_sensitive", "encoding",
                       "case_count", "case"}
-_CASE_COUNT_KEYS = {"emit", "name"}
+_CASE_COUNT_KEYS = {"emit", "name", "range"}
 _CASE_KEYS = {"items"}
 _ITEM_KEYS = {"emit", "name", "source", "length",
               "form", "k_mode", "self_loop", "neighbor_order"}
@@ -159,6 +168,222 @@ def parse_args():
     return p.parse_args()
 
 
+def _reject_bind_v3(value: object, where: str = "root") -> None:
+    """v3 的 bind 只能由 router 生成：任何层级出现都拒绝，防止 LLM 把 bind 写进文件。"""
+    if isinstance(value, dict):
+        for key, child in value.items():
+            if key == "bind":
+                raise DiagnosticError(
+                    "invalid-v3-generation",
+                    "v3 禁止在 generator.json 中出现 bind",
+                    where=f"{where}.bind",
+                    hint="bind 由 router 的 generation_planner.py 生成",
+                )
+            _reject_bind_v3(child, f"{where}.{key}")
+    elif isinstance(value, list):
+        for i, child in enumerate(value):
+            _reject_bind_v3(child, f"{where}[{i}]")
+
+
+def _validate_v3_generation(gen: object) -> None:
+    if not isinstance(gen, dict):
+        raise DiagnosticError(
+            "invalid-v3-generation",
+            "v3 的 generation 必须是空 JSON 对象",
+            where="generation",
+            expected="object {}",
+            actual=type(gen).__name__,
+        )
+    if gen:
+        raise DiagnosticError(
+            "invalid-v3-generation",
+            "v3 的 generation 必须为空，由 router 内部生成",
+            where="generation",
+            unexpected=", ".join(sorted(gen)),
+            hint="删除 generation.cases/coverage/multi_case 后重试",
+        )
+
+
+def _validate_generator_excluded(value: object,
+                                 kind: str) -> tuple[str, ...]:
+    """generator_excluded 是显式排除清单；缺省表示不排除任何生成器。
+
+    方案1：默认使用 registry 中该 kind 的全部生成器，LLM 只写“哪些不能用”。
+    每条排除必须给理由，避免 LLM 用空排除悄悄减少覆盖。
+    """
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise DiagnosticError(
+            "invalid-generator-excluded",
+            "v3 的 generator_excluded 必须是 JSON 数组",
+            where="generator_excluded",
+            actual=type(value).__name__,
+        )
+
+    known = {g.id: g for g in list_generators()}
+    seen: set[str] = set()
+    out: list[str] = []
+    for i, entry in enumerate(value):
+        where = f"generator_excluded[{i}]"
+        _check_unknown(entry, _EXCLUDE_KEYS, where)
+        gid = entry.get("generator")
+        if not isinstance(gid, str) or not gid:
+            raise DiagnosticError(
+                "invalid-generator-excluded",
+                f"{where}.generator 缺失或不是字符串",
+                where=f"{where}.generator",
+                actual=gid,
+            )
+        if gid in seen:
+            raise DiagnosticError(
+                "invalid-generator-excluded",
+                f"{where}.generator 重复: {gid}",
+                where=f"{where}.generator",
+                actual=gid,
+            )
+        if gid not in known:
+            raise DiagnosticError(
+                "unsupported-generator",
+                f"{where} 引用了未注册生成器: {gid}",
+                generator=gid,
+                available=available_generator_ids(),
+            )
+        if known[gid].kind != kind:
+            raise DiagnosticError(
+                "invalid-generator-excluded",
+                f"{where}.generator 的 kind 与题目不一致",
+                where=f"{where}.generator",
+                expected=kind,
+                actual=known[gid].kind,
+            )
+        if not str(entry.get("reason") or "").strip():
+            raise DiagnosticError(
+                "invalid-generator-excluded",
+                f"{where}.reason 不能为空（每次排除都必须给理由）",
+                where=f"{where}.reason",
+                actual=entry.get("reason"),
+            )
+        reason_code = entry.get("reason_code")
+        if reason_code is not None and reason_code not in _REASON_CODES:
+            raise DiagnosticError(
+                "invalid-generator-excluded",
+                f"{where}.reason_code 不支持: {reason_code!r}",
+                where=f"{where}.reason_code",
+                expected=", ".join(sorted(_REASON_CODES)),
+                actual=reason_code,
+            )
+        if entry.get("evidence") is not None:
+            if not isinstance(entry["evidence"], dict):
+                raise DiagnosticError(
+                    "invalid-generator-excluded",
+                    f"{where}.evidence 必须是 JSON 对象",
+                    where=f"{where}.evidence",
+                    expected="object",
+                    actual=type(entry["evidence"]).__name__,
+                )
+            _check_unknown(entry["evidence"], _EVIDENCE_KEYS,
+                           where + ".evidence")
+        seen.add(gid)
+        out.append(gid)
+    return tuple(out)
+
+
+def _validate_expr_value(value: object, where: str) -> None:
+    """统一表达式语法校验：只认 int / str / {expr|min|max}。
+
+    校验放在 load_spec()，是为了让非法表达式在“读文件”阶段就报结构化
+    invalid-expression，而不是拖到 bind 时才冒 Python traceback。
+    """
+    if isinstance(value, bool):
+        raise DiagnosticError(
+            "invalid-expression", f"{where} 不接受布尔值", where=where, actual=value
+        )
+    if isinstance(value, int):
+        return
+    if isinstance(value, dict):
+        if "expr" in value:
+            _validate_expr_value(value["expr"], f"{where}.expr")
+            return
+        for key in ("min", "max"):
+            if key in value:
+                _validate_expr_value(value[key], f"{where}.{key}")
+        return
+    if not isinstance(value, str):
+        raise DiagnosticError(
+            "invalid-expression",
+            f"{where} 必须是整数、字符串表达式或范围对象",
+            where=where,
+            actual=type(value).__name__,
+        )
+    try:
+        names_in(value)
+    except (SyntaxError, ValueError, TypeError) as exc:
+        raise DiagnosticError(
+            "invalid-expression",
+            f"{where} 表达式语法错误: {exc}",
+            where=where,
+            actual=value,
+        ) from exc
+
+
+def _validate_relations(value: object, variables: dict) -> None:
+    if value is None:
+        return
+    if not isinstance(value, list):
+        raise DiagnosticError(
+            "invalid-relation",
+            "constraints.relations 必须是 JSON 数组",
+            where="constraints.relations",
+            actual=type(value).__name__,
+        )
+    edges: list[tuple[str, str]] = []
+    names = set(variables)
+    for i, item in enumerate(value):
+        where = f"constraints.relations[{i}]"
+        _check_unknown(item, _RELATION_KEYS, where)
+        a, op, b = item.get("left"), item.get("op"), item.get("right")
+        if not isinstance(a, str) or a not in names:
+            raise DiagnosticError("invalid-relation", f"{where}.left 未声明",
+                                  where=f"{where}.left", actual=a)
+        if not isinstance(b, str) or b not in names:
+            raise DiagnosticError("invalid-relation", f"{where}.right 未声明",
+                                  where=f"{where}.right", actual=b)
+        if op not in _RELATION_OPS:
+            raise DiagnosticError("invalid-relation", f"{where}.op 不支持: {op!r}",
+                                  where=f"{where}.op",
+                                  expected=", ".join(sorted(_RELATION_OPS)),
+                                  actual=op)
+        if a == b:
+            raise DiagnosticError("invalid-relation", f"{where} 不允许自反关系",
+                                  where=where)
+        if op in ("<=", "<"):
+            edges.append((a, b))
+        else:
+            edges.append((b, a))
+    # 环检测：关系会被 planner 当作有向约束做拓扑排序，有环就无法定序。
+    indeg = {n: 0 for n in names}
+    adj: dict[str, list[str]] = {n: [] for n in names}
+    for a, b in edges:
+        adj[a].append(b)
+        indeg[b] += 1
+    queue = [n for n in names if indeg[n] == 0]
+    seen = 0
+    while queue:
+        n = queue.pop()
+        seen += 1
+        for m in adj[n]:
+            indeg[m] -= 1
+            if indeg[m] == 0:
+                queue.append(m)
+    if seen != len(names):
+        raise DiagnosticError(
+            "invalid-relation",
+            "constraints.relations 存在环",
+            where="constraints.relations",
+        )
+
+
 def load_spec(path: Path) -> ProblemSpec:
     try:
         text = path.read_text(encoding="utf-8")
@@ -168,20 +393,37 @@ def load_spec(path: Path) -> ProblemSpec:
         raw = json.loads(text)
     except json.JSONDecodeError as exc:
         raise SpecError(f"规格 JSON 解析失败: {path}: {exc}") from exc
-    if raw.get("schema_version") != 2:
+    # v2 / v3 的分支条件只看 schema_version：v3 的 generation 是空对象，
+    # 不能拿“generation 是否为空”当版本判据。
+    version = raw.get("schema_version")
+    if version not in (2, 3):
         raise SpecError(
-            f"只支持 schema_version=2（当前 {raw.get('schema_version')!r}）；"
-            "v1 已废弃，请迁移到 v2"
+            f"只支持 schema_version=2 或 3（当前 {version!r}）；"
+            "v1 已废弃，请迁移到 v2 或 v3"
         )
-    for key in ("problem_id", "kind", "constraints", "input_format",
-                "generation", "cutter", "samples"):
+    required = ["problem_id", "kind", "constraints", "input_format",
+                "generation", "cutter", "samples"]
+    for key in required:
         if key not in raw:
             raise SpecError(f"规格缺少字段: {key}")
     if raw["kind"] not in ("sequence", "graph", "string"):
         raise SpecError(f"不支持的 kind: {raw['kind']}")
 
-    _check_unknown(raw, _TOP_KEYS, "顶层")
+    # 必填字段确认后，才做 v3 的 bind / generation 形状校验。
+    # 不能提前用 raw.get("generation")：缺字段时它也是 None，
+    # 会把“规格缺少字段: generation”误报成 invalid-v3-generation。
+    if version == 3:
+        _reject_bind_v3(raw)
+        _validate_v3_generation(raw["generation"])
+
+    _check_unknown(raw, _V3_TOP_KEYS if version == 3 else _V2_TOP_KEYS, "顶层")
     _check_unknown(raw.get("meta", {}), _META_KEYS, "meta")
+
+    generator_excluded: tuple[str, ...] = ()
+    if version == 3:
+        generator_excluded = _validate_generator_excluded(
+            raw.get("generator_excluded"), raw["kind"]
+        )
 
     constraints = raw["constraints"]
     _check_unknown(constraints, _CONSTRAINTS_KEYS, "constraints")
@@ -195,11 +437,35 @@ def load_spec(path: Path) -> ProblemSpec:
     if "strings" in constraints:
         _check_unknown(constraints["strings"], _STRINGS_KEYS, "constraints.strings")
 
+    # 表达式语法在这里统一校验：v2 / v3 共用同一套，非法时不冒 Python traceback。
+    for name, var in constraints.get("variables", {}).items():
+        if isinstance(var, dict):
+            for key in ("min", "max", "expr"):
+                if key in var:
+                    _validate_expr_value(
+                        var[key], f"constraints.variables.{name}.{key}"
+                    )
+    for i, arr in enumerate(constraints.get("arrays", [])):
+        for key in ("length", "min", "max"):
+            if key in arr:
+                _validate_expr_value(arr[key], f"constraints.arrays[{i}].{key}")
+
+    _validate_relations(
+        constraints.get("relations"),
+        constraints.get("variables", {}),
+    )
+
     fmt = raw["input_format"]
     _check_unknown(fmt, _INPUT_FORMAT_KEYS, "input_format")
     if "case_count" in fmt:
         _check_unknown(fmt["case_count"], _CASE_COUNT_KEYS,
                        "input_format.case_count")
+
+    if "case_count" in fmt and "range" in fmt["case_count"]:
+        _validate_expr_value(
+            fmt["case_count"]["range"],
+            "input_format.case_count.range",
+        )
     case = fmt.get("case", {})
     _check_unknown(case, _CASE_KEYS, "input_format.case")
     for i, item in enumerate(case.get("items", [])):
@@ -247,6 +513,12 @@ def load_spec(path: Path) -> ProblemSpec:
                 unknown=", ".join(unknown_bind),
                 allowed=", ".join(sorted(allowed_bind)) or "<none>",
             )
+
+    # v2 的 bind 值也走同一套表达式语法校验；必须放在 cases_raw 解析之后，
+    # 否则拿不到 rule["bind"]。
+    for i, rule in enumerate(cases_raw):
+        for name, value in rule.get("bind", {}).items():
+            _validate_expr_value(value, f"generation.cases[{i}].bind.{name}")
 
     coverage = gen.get("coverage")
     if coverage is not None:
@@ -350,7 +622,8 @@ def load_spec(path: Path) -> ProblemSpec:
         _check_unknown(sample, _SAMPLE_KEYS, f"samples[{i}]")
 
     return ProblemSpec(
-        path=path.resolve(), raw=raw,
+        path=path.resolve(), raw=raw, schema_version=version,
+        generator_excluded=generator_excluded,
         problem_id=raw["problem_id"], kind=raw["kind"],
         constraints=raw["constraints"], input_format=raw["input_format"],
         generation=raw["generation"], cutter=raw["cutter"],
@@ -641,6 +914,117 @@ def _report_coverage(cov: dict, groups_actual: int,
     }
 
 
+# planner 输出校验：保证生成出来的计划仍能被 bind_case() / generate_test_point() 消费。
+
+_PLAN_SCALES = {"min", "small", "medium", "large", "random", "max"}
+
+
+def _validate_generated_generation(spec: ProblemSpec,
+                                   generation: dict) -> None:
+    _check_unknown(generation, {"cases", "multi_case"}, "generation(router)")
+    cases = generation.get("cases")
+    if not isinstance(cases, list) or not cases:
+        raise DiagnosticError(
+            "generation-plan-invalid",
+            "generation_planner 没有生成任何 cases",
+            where="generation.cases",
+            expected="非空数组",
+            actual=type(cases).__name__,
+        )
+
+    known = {g.id: g for g in list_generators()}
+    allowed_bind = (
+        {"base_m"} if spec.kind == "graph"
+        else set(spec.constraints.get("variables", {}))
+    )
+    allowed_expr_names = set(spec.constraints.get("variables", {}))
+    for i, rule in enumerate(cases):
+        where = f"generation.cases[{i}]"
+        _check_unknown(rule, _CASE_RULE_KEYS, where)
+
+        gid = rule.get("generator")
+        if not isinstance(gid, str) or not gid:
+            raise DiagnosticError("generation-plan-invalid",
+                                  f"{where}.generator 必须是非空字符串",
+                                  where=f"{where}.generator", actual=gid)
+        if gid not in known:
+            raise DiagnosticError("unsupported-generator",
+                                  f"{where} 引用了未注册的生成器: {gid}",
+                                  generator=gid,
+                                  available=available_generator_ids())
+        if known[gid].kind != spec.kind:
+            raise DiagnosticError("generation-plan-invalid",
+                                  f"{where}.generator 的 kind 与题目不一致",
+                                  where=f"{where}.generator",
+                                  expected=spec.kind, actual=known[gid].kind)
+        if gid in spec.generator_excluded:
+            raise DiagnosticError("generation-plan-invalid",
+                                  f"{where}.generator 被 generator_excluded 明确排除",
+                                  where=f"{where}.generator", generator=gid)
+
+        repeat = rule.get("repeat", 1)
+        if isinstance(repeat, bool) or not isinstance(repeat, int) or repeat < 1:
+            raise DiagnosticError("generation-plan-invalid",
+                                  f"{where}.repeat 必须是正整数",
+                                  where=f"{where}.repeat", actual=repeat)
+        scale = rule.get("scale", "random")
+        if scale not in _PLAN_SCALES:
+            raise DiagnosticError("generation-plan-invalid",
+                                  f"{where}.scale 不支持: {scale!r}",
+                                  where=f"{where}.scale", actual=scale)
+        if "mutation" in rule:
+            _check_unknown(rule["mutation"], _MUTATION_KEYS, f"{where}.mutation")
+        bind = rule.get("bind", {})
+        if not isinstance(bind, dict):
+            raise DiagnosticError("generation-plan-invalid",
+                                  f"{where}.bind 必须是对象",
+                                  where=f"{where}.bind",
+                                  actual=type(bind).__name__)
+        unknown_bind = sorted(set(bind) - allowed_bind)
+        if unknown_bind:
+            raise DiagnosticError("unknown-bind-key",
+                                  f"{where}.bind 含未声明的键",
+                                  where=f"{where}.bind",
+                                  unknown=", ".join(unknown_bind))
+        for name, value in bind.items():
+            try:
+                lo, hi = norm_range(value)
+            except Exception as exc:
+                raise DiagnosticError("generation-plan-invalid",
+                                      f"{where}.bind.{name} 不是合法范围: {exc}",
+                                      where=f"{where}.bind.{name}") from exc
+            for expr in (lo, hi):
+                if isinstance(expr, bool) or isinstance(expr, int):
+                    continue
+                unknown = names_in(expr) - allowed_expr_names
+                if unknown:
+                    raise DiagnosticError("generation-plan-invalid",
+                                          f"{where}.bind.{name} 引用了未声明变量",
+                                          where=f"{where}.bind.{name}",
+                                          unknown=", ".join(sorted(unknown)))
+            if isinstance(lo, int) and isinstance(hi, int) and lo > hi:
+                raise DiagnosticError("generation-plan-invalid",
+                                      f"{where}.bind.{name} 的 min > max",
+                                      where=f"{where}.bind.{name}", actual=value)
+
+    multi_case = generation.get("multi_case")
+    if multi_case is not None:
+        _check_unknown(multi_case, {"T"}, "generation.multi_case")
+        if "T" in multi_case:
+            try:
+                lo, hi = norm_range(multi_case["T"])
+                lo_i, hi_i = eval_int(lo, {}), eval_int(hi, {})
+            except Exception as exc:
+                raise DiagnosticError("generation-plan-invalid",
+                                      f"generation.multi_case.T 非法: {exc}",
+                                      where="generation.multi_case.T") from exc
+            if lo_i < 1 or lo_i > hi_i:
+                raise DiagnosticError("generation-plan-invalid",
+                                      "generation.multi_case.T 必须是正整数范围且 min <= max",
+                                      where="generation.multi_case.T",
+                                      actual=multi_case["T"])
+
+
 def main() -> int:
     args = parse_args()
     if args.list_generators:
@@ -671,6 +1055,17 @@ def main() -> int:
 
     try:
         spec = load_spec(args.spec)
+
+        # v3：generation 由 planner 在内存中生成，不写回 <题号>.generator.json；
+        # runtime_raw 只是让 spec.raw 与 spec.generation 保持一致，不落盘。
+        # 下游（expand_coverage / 生成器预检 / generate_test_point / bind_case）
+        # 因此完全不需要再区分 v2 / v3。
+        if spec.schema_version == 3:
+            generated = plan_generation(spec)
+            _validate_generated_generation(spec, generated)
+            runtime_raw = dict(spec.raw)
+            runtime_raw["generation"] = generated
+            spec = replace(spec, generation=generated, raw=runtime_raw)
 
         # root 必须早于 expand_coverage()：候选集由「注册表 + 已编译 exe」决定。
         root = args.generator_root or (Path(__file__).parent / "bin")

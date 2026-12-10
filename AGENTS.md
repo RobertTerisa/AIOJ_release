@@ -31,12 +31,12 @@
      - input：题面样例输入原文，cutter 的输出必须与它一致；
      - confirmed：必须为 true；缺任意一项或 confirmed != true 时，路由直接报错，不跳过。
    - 样例回放只证明"同一份数据，cutter 的输出和题面样例输入一致"；程序输出是否正确由对拍器负责，不在数据生成器里判断；
-   - 把逐字符核对后的样例先展示给用户确认，确认后再进入第 2 步。
+   - 把逐字符核对后的样例先展示给用户确认，确认后再进入第 2 步，**不要试图跳过确定环节直接起草generator.json和cutter**。
 
 2. <强制规则> 当你完成上一步后请你阅读 diff_runner/AGENT_USAGE.md 以了解对拍器如何使用。</强制规则> 在此基础上完成以下三件事：
    2.1 先读 diff_runner/AGENT_USAGE.md（强制），并注意其中的新参数 --generator-exe / --generator-params / --generator-timeout / --no-cases-json 与"数据来源优先级"说明；
    2.2 根据 <题号>.md 起草两份交付物：
-      - <题目目录>\<题号>.generator.json：constraints + input_format + generation + samples（schema_version=2）；
+      - <题目目录>\<题号>.generator.json：schema_version=3；constraints + input_format + generation（必须为空对象 {}）+ generator_excluded（可选，显式排除清单；缺省表示默认使用 registry 中该 kind 的全部生成器）+ cutter + samples；实际生成计划由 router 的 generation_planner 在内存中生成，不写回文件；
       - <题目目录>\<题号>.cutter.py：按 input_format 排版，定义 cut(problem, job, text) -> str；
    2.3 起草完成后，先向用户说明假设（题面没写清楚的约束、格式、下标、多测形式、样例等），等待用户确认后才落地：
       - 用户确认前不生成大规模数据，也不覆盖题目目录下的已有文件；
@@ -317,20 +317,20 @@
 
  <对拍数据规模限制>
 
- 9. 默认对拍样例数量按题型分级：
-   9.1 普通题：默认 50 组 = 45 组普通/定向 + 5 组极端/边界；
-   9.2 搜索、DFS、BFS、回溯、递归类：默认 20 组 = 18 组普通/定向 + 2 组极端/边界；
-   9.3 图论及特殊约束题：默认 50 组 = 45 组普通/定向 + 5 组极端/边界；
-   9.4 无法判断题型时，按普通题 50 组处理；
+ 9. 默认对拍样例数量由 router 的 generation_planner 与 `<题号>.generator.json` 的 `generator_excluded` 决定，不再按题型写死固定组数：
+   9.1 默认候选 = registry 中该 kind 的全部生成器 - `generator_excluded`；被排除生成器的普通配额直接扣减，不转移给其它生成器；
+   9.2 极端/边界 profile 按语义能力匹配，没有 capable 生成器就 drop，不拿随机生成器冒充 `seq_all_equal` / `seq_bimodal`；
+   9.3 因此最终组数 = 普通权重之和 + 存活极端 profile 数，不假设恒等于 50 / 20 之类的固定值；
+   9.4 `schema_version=2` 仅作为旧题目兼容分支保留；新题一律使用 `schema_version=3`，v3 的 `generation` 必须为 `{}`，不能写 `generation.cases`；
    9.5 若题目目录存在 IN/*.in，仍优先使用 IN，不由 Agent 擅自增删文件。
-   9.6 样例数量默认严格按上面的分级执行；用户提出更高强度要求时，按 10.6 处理。
+   9.6 用户提出更高强度要求时，按 10.6 处理。
 10. 样例形式与 TLE 熔断规则：
-   10.1 必须包含题面样例。
+   10.1 `<题号>.generator.json` 的 `samples[]` 必须包含题面样例且 `confirmed=true`，router 必须回放通过；题面样例不要求额外生成 `.in`。
    10.2 普通/定向样例必须规模小、目的明确；使用接近满规模的样例前，先确认正确题解不会超时。
    10.3 极端/边界样例必须标注针对的错误类型，例如“BFS 重复入队”“DFS 最大深度爆栈”“回溯搜索空间最大且解最少”。
    10.4 搜索类题目的极端样例优先包含：最小规模、最大深度链、开放网格/重复扩展结构、目标状态极难到达的构造。
    10.5 图论题继续遵守下方图论规则；若搜索题同时涉及图论，从图论规则中选择最相关的 2 类，不要求全部覆盖。
-   10.6 用户主动要求更高强度时，在当前默认基础上追加 100 组边界/极端样例，或按用户指定规模生成；默认数量保持本节规定。
+   10.6 用户主动要求更高强度时，按用户指定规模生成；用户未指定规模时由 planner 规则（第 9 节）决定，不再固定追加 100 组。
    10.7 对拍过程中一旦出现 `参考TLE` 或 `参考RE`，立即停止，不再追加数据或重跑；出现用户程序 TLE 时默认也应立即停止，除非用户明确要求继续收集更多 TLE 样例。
    10.8 组数口径与唯一性：上面说的「N 组数据」指 N 份 `.in`，其中 M 份 sha256 互不相同。router 在发布前打印 `[verify] N 份数据 / M 份互不相同`；`M < N` 时追加 `[warn] 存在 N-M 份重复数据，已放行（不阻塞发布）`，并逐组列出重复的文件名。唯一性**只告警**：不改退出码、不阻塞发布、不写 manifest。可行域小于组数的题（判断题、`n<=10`、合法输入稀疏）出现重复是数学必然，不得据此判失败，也不得用 `repeat` 复制凑数。通道：`[verify]` 走 stdout、`[warn]` 走 stderr；经对拍器运行时这两行**不会出现**（router 输出在成功路径被丢弃，见 T-050），只有直接运行 `generator/router.py` 才看得到。
 
@@ -380,7 +380,7 @@
 - 工具箱（本仓库，公开）：只放工具本体、文档与模板；仓库内除 `week_log/`（每周任务材料，含二进制产物）外，任何位置不放题目文件。
 - 工作区（私有，由用户指定）：放题目、生成器、测试数据、聊天整理、评测记录。
 - 两者路径关系本文件不写死，一切以 aioj.workspace.json 为准。
-- `generator/` 是路由层（Python）：读 `<题号>.generator.json`、绑定变量、调用 C++ 生成器、cutter 排版、校验并发布 `*.in`；`generator/cpp/**` 下的 C++ 生成器由负责人实现、编译、注册，Agent 不修改。
+- `generator/` 是路由层（Python）：读 `<题号>.generator.json`；v3 由 `generator/generation_planner.py` 按 registry 与 `generator_excluded` 在内存中决定生成计划；router 负责绑定变量、调用 C++ 生成器、cutter 排版、校验并发布 `*.in`；`generator/cpp/**` 下的 C++ 生成器由负责人实现、编译、注册，Agent 不修改。
 
 ## 2. 配置机制（核心）
 
